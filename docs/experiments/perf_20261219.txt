@@ -38,9 +38,7 @@ Timings
 -------
                                      before      after     factor
 bench_cover_audit, 900 pairs, 1 thread   23.90 s     8.45 s    2.83x
-bench_cover_audit, 9,000 pairs, serial  256.65 s   ~84.5 s    3.0x  (extrapolated
-                                                                  from the 900-pair
-                                                                  serial ratio)
+bench_cover_audit, 9,000 pairs, serial  256.65 s   157.59 s   1.63x  (measured)
 bench_cover_audit, 9,000 pairs, 8 threads   -       38.86 s    6.6x vs serial before
 bench_sisl_batch 550 --enum (4,950 pairs) 761 s     556.78 s   1.37x
 
@@ -48,11 +46,40 @@ The SISL batch gains less because only the enumeration part is the changed
 code; the SISL calls, the 1e-6 clustering and the residual classification of
 unmatched roots run outside it.
 
-Platform note
--------------
-All numbers above are g++ -O2 under WSL. The manuscript's timings (154 ms per
-pair, 761 s for this batch) are MSVC Release on Windows 11 on the Ryzen 7
-7840HS, i.e. a different compiler and platform. They are therefore NOT
-replaced by these figures; the change is behaviour-preserving and the paper's
-counts stand as published. Anyone rebuilding the repository now gets the
-faster path on the same source.
+Platform note -- MSVC on Windows 11, Ryzen 7 7840HS (the machine of the
+manuscript's original timings)
+--------------------------------------------------------------------------
+The earlier assumption that the framework does not build with MSVC was wrong:
+it builds and runs unchanged with
+
+  call vcvars64.bat
+  cl /nologo /O2 /std:c++17 /EHsc /fp:precise /W0 /utf-8 /Iinclude \
+     tests\bench_cover_audit.cpp src\*.cpp /Fo:build_msvc\ /Fe:build_msvc\audit_msvc.exe
+
+/utf-8 is mandatory: without it cl reads the UTF-8 sources in the local ANSI
+code page and every Chinese comment after a string literal produces C2001.
+
+Results of build_msvc\audit_msvc.exe (same binary, NURBS_THREADS overrides):
+  900 pairs,  1 thread   12.44 s   counters identical to g++ column by column
+  9,000 pairs, 1 thread 157.59 s   TOTAL 4,755 / 4,678 / 0 / 83 / 947,736 /
+                                   86,335 / 119,979,534 / 7,395 / 0
+  9,000 pairs, 8 cores   51.20 / 52.56 / 57.52 s over three runs, same TOTAL
+
+So all counters of the 9,000-pair audit are identical under MSVC 19 and g++
+11.4 -- the regression is compiler- and platform-independent -- while the
+wall clock is 1.63x faster single-threaded than the 256.65 s of the archived
+run and about 5x faster on eight cores.
+
+Cost of the deflation pass (argv[3] = "nodefl" disables it, added in v1.1.11)
+------------------------------------------------------------------------------
+  9,000 pairs, 1 thread, pass on   157.59 s
+  9,000 pairs, 1 thread, pass off  158.01 s
+  9,000 pairs, 8 cores, pass on    51.20 / 52.56 / 57.52 s
+  9,000 pairs, 8 cores, pass off   55.40 / 56.39 s
+The pass is never invoked on this regression (no box qualifies), so it costs
+nothing measurable; the eight-core spread is run-to-run noise.
+
+The manuscript now reads: 112 ms per pair and 557 s in total for the
+4,950-pair SISL batch (g++/WSL, the only platform with a SISL build here),
+and 158 s single-threaded / 52 s on eight cores for the 9,000-pair audit.
+

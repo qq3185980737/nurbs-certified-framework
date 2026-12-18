@@ -20,6 +20,7 @@
 #include <cstdio>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <vector>
 #include <string>
 #include <chrono>
@@ -114,6 +115,8 @@ NURBSCurve make(Type t) {
 int main(int argc, char** argv) {
     const int perType = argc > 1 ? std::atoi(argv[1]) : 20;
     const double leafTol = argc > 2 ? std::atof(argv[2]) : 1e-4;
+    // argv[3] = "nodefl" 关闭 deflated 相切接管：用于量出这条支路的实际开销。
+    const bool deflateOn = !(argc > 3 && std::strcmp(argv[3], "nodefl") == 0);
 
     std::printf("==== coverage audit: heuristic roots vs certified enumeration ====\n");
     std::printf("per type = %d, leafTol = %.1e\n\n", perType, leafTol);
@@ -156,7 +159,7 @@ int main(int argc, char** argv) {
                     const int i = next.fetch_add(1);
                     if (i >= perType) break;
                     const int t2w = (t + 1 + i % 8) % NUM_TYPES;
-                    ens[i] = enumerateIntersections(pool[t][i], pool[t2w][i], leafTol);
+                    ens[i] = enumerateIntersections(pool[t][i], pool[t2w][i], leafTol, 0, deflateOn);
                 }
             };
             std::vector<std::thread> th;
