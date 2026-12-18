@@ -779,13 +779,20 @@ bool detectOverlap(const NURBSCurve& c1, const NURBSCurve& c2, double tol) {
 }
 
 // ---------------- ④ 全局保证性求交：区间细分全局枚举 ----------------
-GlobalEnumerationResult enumerateIntersections(const NURBSCurve& c1, const NURBSCurve& c2, double leafTol) {
+GlobalEnumerationResult enumerateIntersections(const NURBSCurve& c1, const NURBSCurve& c2, double leafTol, long long maxBoxes) {
     GlobalEnumerationResult res;
     const Interval uRoot(c1.uMin, c1.uMax), vRoot(c2.uMin, c2.uMax);
     std::vector<std::pair<Interval, Interval>> stack;
     stack.push_back({ uRoot, vRoot });
     std::vector<GlobalIntersection> raw;
     while (!stack.empty()) {
+        if (maxBoxes > 0 && (long long)res.evaluatedBoxes >= maxBoxes) {
+            // 预算耗尽：栈内未细分盒单独计数，结果标为未完成（未决），不静默丢弃。
+            res.budgetExceeded = true;
+            res.pendingBoxes = (long long)stack.size();
+            res.complete = false;
+            break;
+        }
         auto [ub, vb] = stack.back(); stack.pop_back();
         ++res.evaluatedBoxes;
         // 严格一致收敛区间排除测试：f = c1 - c2 的任一分量区间不含 0 → 该盒无交点，

@@ -166,13 +166,13 @@ int sislIntersect(const SISLCurve* a, const SISLCurve* b, std::vector<std::pair<
 }
 
 // 参数对聚类（两参数距离均 < 1e-3，很宽松，只合并数值上同一个根）
-std::vector<std::pair<double,double>> cluster(std::vector<std::pair<double,double>> v) {
+std::vector<std::pair<double,double>> cluster(std::vector<std::pair<double,double>> v, double tol = 1e-3) {
     std::sort(v.begin(), v.end());
     std::vector<std::pair<double,double>> out;
     for (auto& p : v) {
         bool dup = false;
         for (auto& q : out) {
-            if (std::fabs(p.first - q.first) < 1e-3 && std::fabs(p.second - q.second) < 1e-3) { dup = true; break; }
+            if (std::fabs(p.first - q.first) < tol && std::fabs(p.second - q.second) < tol) { dup = true; break; }
         }
         if (!dup) out.push_back(p);
     }
@@ -188,30 +188,46 @@ bool nearPoint(const NURBSCurve& c1, double u1, const NURBSCurve& c1b, double u2
 int main(int argc, char** argv) {
     int perType = 550;
     int densePairs = 0;
+    bool useEnum = false;
+    int onlyType = -1;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--dense") == 0 && i + 1 < argc) densePairs = std::atoi(argv[++i]);
+        else if (std::strcmp(argv[i], "--enum") == 0) useEnum = true;
+        else if (std::strcmp(argv[i], "--only") == 0 && i + 1 < argc) onlyType = std::atoi(argv[++i]);
         else perType = std::atoi(argv[i]);
     }
 
     SolverOptions opt; opt.recordHistory = false;
     const double MATCH = 1e-5;
-
     long long oursRaw = 0, sislRaw = 0, ours = 0, sisl = 0;
     long long sislMissedRoots = 0, sislMissedPairs = 0, oursMissedRoots = 0, oursMissedPairs = 0;
     long long sislDup = 0, oursDup = 0, bothZero = 0, sislZeroOnly = 0;
     long long sislGenuineMissed = 0, sislFakeRoot = 0, oursGenuineMissed = 0, oursFakeRoot = 0;
     bool verbose = true; int shown = 0;
+    long long budgetHits = 0;
     double tOurs = 0, tSisl = 0;
 
     auto runPair = [&](const NURBSCurve& c1, const NURBSCurve& c2) {
         BVHIndex ia, ib; ia.build(c1, 7); ib.build(c2, 7);
         auto t0 = std::chrono::high_resolution_clock::now();
-        auto sol = solveWithIndex(ia, c1, ib, c2, opt, 1);
+        std::vector<std::pair<double,double>> ov;
+        if (useEnum) {
+            // 枚举路径：根表 = 已 Krawczyk 认证的互异盒，不再经 LM 检出聚类。
+            // 两个盒各证唯一 ⇒ 两个互异的根，判据与 §7.1 一致。
+            GlobalEnumerationResult en = enumerateIntersections(c1, c2, 1e-4, 2000000LL);
+            if (en.budgetExceeded) ++budgetHits;
+            for (auto& s : en.solutions) {
+                if (!s.proven) continue;
+                double u = s.u, v = s.v;
+                refineTangentPoint(c1, c2, u, v, 40);   // 盒心 → 机器精度
+                ov.emplace_back(u, v);
+            }
+        } else {
+            auto sol = solveWithIndex(ia, c1, ib, c2, opt, 1);
+            for (auto& r : sol) if (r.state == GeometryState::INTERSECTION) ov.emplace_back(r.u, r.v);
+        }
         auto t1 = std::chrono::high_resolution_clock::now();
         tOurs += std::chrono::duration<double>(t1 - t0).count() * 1e3;
-
-        std::vector<std::pair<double,double>> ov;
-        for (auto& r : sol) if (r.state == GeometryState::INTERSECTION) ov.emplace_back(r.u, r.v);
 
         SISLCurve* pa = toSISL(c1); SISLCurve* pb = toSISL(c2);
         auto s0 = std::chrono::high_resolution_clock::now();
@@ -222,7 +238,9 @@ int main(int argc, char** argv) {
         freeCurve(pa); freeCurve(pb);
 
         oursRaw += (long long)ov.size(); sislRaw += (long long)sv.size();
-        auto oc = cluster(ov), sc = cluster(sv);
+        const double CTOL = useEnum ? 1e-6 : 1e-3;   // 枚举口径：根已到机器精度，仅并合同一根，保留相距 4e-4 的两分支
+        auto oc = cluster(ov, CTOL);
+        auto sc = cluster(sv, CTOL);
         oursDup += (long long)(ov.size() - oc.size());
         sislDup += (long long)(sv.size() - sc.size());
         ours += (long long)oc.size(); sisl += (long long)sc.size();
@@ -269,7 +287,9 @@ int main(int argc, char** argv) {
     // ---- 批量 A：9 类 × perType ----
     printf("==== SISL 批量对照 A：9 类 × %d = %d 对 ====\n", perType, 9 * perType);
     for (int t = 0; t < NUM_TYPES; ++t) {
+        if (onlyType >= 0 && t != onlyType) continue;
         for (int i = 0; i < perType; ++i) {
+            seed = 20261014u + 7919u * (uint32_t)t + 104729u * (uint32_t)i;   // 逐对独立播种：类别子集可单独复跑
             int t2 = (t + 1 + i % 8) % NUM_TYPES;
             NURBSCurve c1 = make((Type)t), c2 = make((Type)t2);
             if (i % 3 == 0) makeTangentialPair(c1, c2);   // 1/3 强制近切触，抬升平均根数
@@ -285,6 +305,7 @@ int main(int argc, char** argv) {
     printf("  残差判定: SISL 未匹配根中 真解(本漏) %lld / SISL 假根 %lld ; 本未匹配根中 真解(SISL 漏) %lld / 本假根 %lld\n",
            sislGenuineMissed, sislFakeRoot, oursGenuineMissed, oursFakeRoot);
     printf("  双方皆空 %lld 对；仅 SISL 有根 %lld 对\n", bothZero, sislZeroOnly);
+    if (useEnum) printf("  枚举盒数预算(2e6)耗尽的对数: %lld\n", budgetHits);
     printf("  平均根数/对: 本 %.4f  SISL %.4f\n", (double)ours / (9 * perType), (double)sisl / (9 * perType));
     printf("  总耗时: 本 %.2f s  SISL %.2f s\n", tOurs / 1e3, tSisl / 1e3);
 

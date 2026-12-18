@@ -157,6 +157,9 @@ struct GlobalEnumerationResult {
     // 只有游离盒才可能掩盖一个真实解；与已证根相邻的未决盒属于该根的邻域分裂。
     int undecidedFreeCount = 0;
     int evaluatedBoxes = 0;    // 细分评估的盒总数
+    // 盒数预算：终止时仍未细分的栈内容单独报出，绝不静默丢弃。
+    bool budgetExceeded = false;
+    long long pendingBoxes = 0;
     // 只有全部叶盒都被判定（接受或排除）时才为 true；
     // 存在 undecidedCount > 0 时必须为 false（不再无条件置真）。
     bool complete = false;
@@ -165,7 +168,7 @@ struct GlobalEnumerationResult {
 //   凸包严格区间做排除测试剪枝（不漏解），叶盒用 Krawczyk 证明存在唯一（无漏 + 唯一），
 //   相切/退化（证明失败）按条件数分类保留。结果决定性与启发式不同，可直接作为真值上界。
 GlobalEnumerationResult enumerateIntersections(const NURBSCurve& c1, const NURBSCurve& c2,
-                                               double leafTol = 1e-4);
+                                               double leafTol = 1e-4, long long maxBoxes = 0);
 
 // ---- ⑤ 退化/奇异曲线处理（结合 Monterde NURBS 奇异点结构定理、CASC2023 尖点分析）----
 // 退化检测：控制点全重合→POINT（退化点）；控制点共线→COLLINEAR（退化到线段）；
