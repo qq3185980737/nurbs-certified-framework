@@ -42,4 +42,4 @@ miss = heuristic roots outside both proved and undecided boxes (must be 0).
 detections 4755 -> certified boxes hit 4672, duplicate detections sharing a box 83, unboxed 0 (endpoint 0, tangential 0, other 0); proven boxes with no detection 6
 
 === 2026-12-19 rerun after the scale-aware order decision (v1.1.9) ===
-Same 9,000 pairs, same seed. Totals unchanged: 4,755 detections / 4,678 certified / 83 duplicates / 947,736 undecided / 86,335 free, 256.26 s. No pair in this set carries a deflated certificate, so the new fallback is not exercised here.
+Same 9,000 pairs, same seed. Totals unchanged: 4,755 detections / 4,678 certified / 83 duplicates / 947,736 undecided / 86,335 free, 256.65 s. No pair in this set carries a deflated certificate, so the new fallback is not exercised here.
