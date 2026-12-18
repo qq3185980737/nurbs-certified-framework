@@ -116,7 +116,7 @@ int main(int argc, char** argv) {
     std::printf("==== coverage audit: heuristic roots vs certified enumeration ====\n");
     std::printf("per type = %d, leafTol = %.1e\n\n", perType, leafTol);
     std::printf("%-22s %6s %6s %6s %8s %8s %8s %10s %6s %7s %7s\n",
-                "type", "pairs", "roots", "tang", "proven", "undecid", "free", "evalBoxes", "compl", "miss", "time_s");
+                "type", "pairs", "roots", "tang", "proven", "undecid", "free", "evalBoxes", "compl", "miss", "time_s", "dup", "unhit");
 
     long long gPairs = 0, gRoots = 0, gTang = 0, gProven = 0, gUndec = 0, gFree = 0, gBoxes = 0, gComplete = 0, gMiss = 0;
     long long clsTotal = 0, clsDup = 0, clsTangential = 0, clsEnd = 0, clsOther = 0, clsBoxesHit = 0, clsUnhitProven = 0;
@@ -131,6 +131,7 @@ int main(int argc, char** argv) {
     for (int t = 0; t < NUM_TYPES; ++t) {
         long long roots = 0, tang = 0, proven = 0, undec = 0, freeb = 0, boxes = 0, complete = 0, miss = 0;
         const auto t0 = std::chrono::steady_clock::now();
+        long long typeDup = 0, typeUnhit = 0;
         for (int i = 0; i < perType; ++i) {
             int t2 = (t + 1 + i % 8) % NUM_TYPES;
             const NURBSCurve& c1 = pool[t][i];
@@ -176,6 +177,7 @@ int main(int argc, char** argv) {
             //   同一已证盒收到多个检出 → 相切/近重合根的重复检出（不是未认证）；
             //   没有任何已证盒接收的检出 → 真未认证，再按成因（端点/相切/其他）归档。
             {
+                const long long dup0 = clsDup, unhit0 = clsUnhitProven;
                 std::vector<int> boxOf(H.size(), -1);
                 for (size_t a = 0; a < H.size(); ++a) {
                     int best = -1; double bd = 1e30;
@@ -216,13 +218,14 @@ int main(int argc, char** argv) {
                                     en.solutions[s].u, en.solutions[s].v, en.solutions[s].ub.width(),
                                     en.solutions[s].vb.width(), nearest, t, t2);
                 }
+                typeDup += clsDup - dup0; typeUnhit += clsUnhitProven - unhit0;
             }
         }
         const auto t1 = std::chrono::steady_clock::now();
         const double sec = std::chrono::duration<double>(t1 - t0).count();
 
-        std::printf("%-22s %6d %6lld %6lld %8lld %8lld %8lld %10lld %6lld %7lld %7.2f\n",
-                    TNAME[t], perType, roots, tang, proven, undec, freeb, boxes, complete, miss, sec);
+        std::printf("%-22s %6d %6lld %6lld %8lld %8lld %8lld %10lld %6lld %7lld %7.2f %6lld %6lld\n",
+                    TNAME[t], perType, roots, tang, proven, undec, freeb, boxes, complete, miss, sec, typeDup, typeUnhit);
         gPairs += perType; gRoots += roots; gTang += tang; gProven += proven; gUndec += undec;
         gFree += freeb; gBoxes += boxes; gComplete += complete; gMiss += miss; gTime += sec;
     }
@@ -240,6 +243,7 @@ int main(int argc, char** argv) {
                 gRoots, clsBoxesHit, clsDup, clsTotal, clsEnd, clsTangential, clsOther, clsUnhitProven);
     return (gMiss == 0 && gFree == 0) ? 0 : 2;
 }
+
 
 
 
