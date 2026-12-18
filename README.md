@@ -86,7 +86,7 @@ cmake --build cpp/build --target bench_deflation bench_deflate_regress bench_cov
 | `bench_deflation` | §3.5.1 fixtures: six hand-built contacts + 200 random + 200 by type, 26 assertions | ≈10 s |
 | `bench_cover_audit` | Table 1: 9,000 pairs, certified / duplicate / false-positive / undecided counts and the six certified boxes reached by no detection | ≈4 min |
 | `bench_locus_squarefree` | §7.7: square-free reduction of the repeated-factor locus | ≈5 s |
-| `bench_mult5` | §7: two contacts of order five (parameter corner and interior) — no certificate, order verdict, undecided counts | ≈13 min |
+| `bench_mult5` | §7: two contacts of order five (parameter corner and interior) — no certificate, order verdict, undecided counts | ≈10–15 min |
 | `bench_ssi` | Table 7: cover-box counts per SSI fixture | <1 min |
 | `bench_enumerate`, `bench_accel` | §7.2–§7.6: enumeration and ablation figures | <1 min |
 

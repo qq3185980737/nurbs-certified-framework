@@ -385,5 +385,36 @@ inline OrderDecision decideContactOrder(const NURBSCurve& c1, const NURBSCurve& 
     return out;
 }
 
+// ---------------------------------------------------------------------------
+// 尺度化的阶判定（只用于"高阶接触的定位器停摆"这一种情形）
+// ---------------------------------------------------------------------------
+// 动机是量化的，不是调参：det J 在 m 重接触处 ~ C·|δ|^(m-1)，五阶接触即 ~ δ⁴。
+// 当 δ < (1e-16/C)^(1/4) ≈ 1e-4 时，det J 本身已进入双精度求值噪声，任何按
+// |det J| 大小收敛的迭代都不可能把点定得更准。于是"检出接触"只能在可检出的
+// 尺度 h 上做：盒宽由调用方给定（不是 1e-11），间隙门随盒宽放宽到 L1·h 量级
+// —— 该尺度上残余只能保证"盒内可能含零点"，故本函数只用于报 AT_LEAST_THREE，
+// 绝不产生 ORDER_TWO 证书；半径 h 就是这次判定的分辨率，必须随报告一起给出。
+inline OrderDecision decideContactOrderAtScale(const NURBSCurve& c1, const NURBSCurve& c2,
+                                               double u0, double v0, double h,
+                                               double gapTol = 1e-8) {
+    OrderDecision out;
+    out.radius = h;
+    // 阶估计用宽窗口（1e-2…1e-6）：窄窗口在五阶接触上会被噪声门截断而返回 0
+    out.estimatedOrder = estimateContactOrder(c1, c2, u0, v0, 1e-2, 1e-6);
+    const double gapScaled = std::max(gapTol, 4.0 * h);
+    const OrderTwoCertificate c = certifyOrderTwo(c1, c2, Interval(u0 - h, u0 + h),
+                                                  Interval(v0 - h, v0 + h), gapScaled);
+    out.gapUpper = c.gapUpper; out.detAbsMax = c.detAbsMax;
+    out.rankDeficient = c.rankDeficient; out.orderMargin = 0.0;
+    const Jacobian2 Jm = detail::jacobianAt(localJet(c1, u0), localJet(c2, v0));
+    const double nrm2 = Jm.j00 * Jm.j00 + Jm.j01 * Jm.j01 + Jm.j10 * Jm.j10 + Jm.j11 * Jm.j11;
+    const double det = Jm.det();
+    const double cond = (std::abs(det) > 1e-300) ? nrm2 / std::abs(det) : 1e300;
+    // 偶重（无变号）+ 秩亏 + 盒中心近奇异：二阶系统在该尺度上已停止区分
+    if (c.rankDeficient && c.gapWithinTolerance && !c.signChange && !c.certified && cond >= 1e4)
+        out.kind = ContactOrder::AT_LEAST_THREE;
+    return out;
+}
+
 } // namespace nurbs
 #endif // NURBS_DEFLATION_HPP

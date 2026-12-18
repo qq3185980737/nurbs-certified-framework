@@ -101,7 +101,12 @@ void run(const Case& k, int& pass, int& fail) {
     check(off.undecidedCount > 0 && off.provenCount == 0,
           "with deflation disabled the contact region stays undecided");
     if (k.pipelineLocates) {
+        // A: the locator reaches the corner exactly. B: it stops ~4e-4 short, so the
+        // contact is reported at the resolution of the scaled order test (1e-3);
+        // the report must be one cluster at that scale, never a certificate.
         check(contacts >= 1 && bestMult >= 3, "pipeline reports the contact as of order at least three");
+        check(contacts <= 2 && on.deflatedOsculating > 0,
+              "the single contact is reported once, at the scale of the order test");
     } else {
         check(contacts == 0 && on.deflatedOsculating > 0,
               "pipeline reports no contact (locator stops short) and leaves the region undecided");
@@ -125,7 +130,7 @@ int main(int argc, char** argv) {
     const bool onlyB = (argc > 1 && argv[1][0] == 'B');
     if (!onlyB)
         run({ "A. order-five contact at the parameter corner (0,0)", a1, a2, 0.0, 0.0, true }, pass, fail);
-    run({ "B. order-five contact interior at (0.5, 0.5)", b1, b2, 0.5, 0.5, false }, pass, fail);
+    run({ "B. order-five contact interior at (0.5, 0.5)", b1, b2, 0.5, 0.5, true }, pass, fail);
 
     std::printf("passed %d, failed %d\n", pass, fail);
     return fail ? 1 : 0;

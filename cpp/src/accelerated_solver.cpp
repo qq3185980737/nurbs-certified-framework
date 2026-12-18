@@ -856,6 +856,7 @@ GlobalEnumerationResult enumerateIntersections(const NURBSCurve& c1, const NURBS
         const double kCondGate = 100.0;      // 或近奇异到 cond ≥ 100（相切带）
         const double kClusterTol = 4.0 * leafTol;
         const double kGapTol = 1e-8;         // 接触间隙容许值（‖F‖ 上界）
+        const double kScaleH = 1e-3;         // 尺度化阶判定的盒宽（高阶接触的可检出尺度）
         for (const auto& b : raw) {
             if (b.proven) continue;
             const double um = b.u, vm = b.v;
@@ -890,16 +891,27 @@ GlobalEnumerationResult enumerateIntersections(const NURBSCurve& c1, const NURBS
                 // 三档判定：只有"二阶系统在最小宽度上仍停摆（τ 已消失、det J 无变号、
                 // 近奇异且间隙达标）"才报"阶 ≥3"，且只报定位与估计阶，不发证书。
                 const OrderDecision od = decideContactOrder(c1, c2, uC, vC, kGapTol);
-                if (od.kind == ContactOrder::AT_LEAST_THREE) {
+                OrderDecision odUse = od;
+                // 高阶（≥4）接触：det J ~ C·δ^(m-1) 在 δ ≲ 1e-4 时已落入求值噪声，
+                // 定位器停在那里，1e-11…1e-7 的盒永远看不到奇异 Jacobian。此时改在
+                // 可检出的尺度上判"不是二阶"，只报接触邻域与阶估计，不发证书。
+                if (od.kind != ContactOrder::AT_LEAST_THREE && gapC <= 1e-12 && cond >= 1e4) {
+                    const OrderDecision odS = decideContactOrderAtScale(c1, c2, uC, vC, kScaleH, kGapTol);
+                    if (odS.kind == ContactOrder::AT_LEAST_THREE) odUse = odS;
+                }
+                if (odUse.kind == ContactOrder::AT_LEAST_THREE) {
                     bool merged = false;
+                    // 报出的接触是"在半径 radius 上判定"的邻域，聚类容差不能小于该尺度，
+                    // 否则同一个接触会按定位点散布报成多个。
+                    const double mergeTol = std::max(kClusterTol, 2.0 * odUse.radius);
                     for (const auto& g : osculating)
-                        if (std::fabs(g.u - uC) <= kClusterTol && std::fabs(g.v - vC) <= kClusterTol) { merged = true; break; }
+                        if (std::fabs(g.u - uC) <= mergeTol && std::fabs(g.v - vC) <= mergeTol) { merged = true; break; }
                     if (!merged) {
-                        GlobalIntersection g{ uC, vC, Interval(uC - od.radius, uC + od.radius),
-                                              Interval(vC - od.radius, vC + od.radius),
+                        GlobalIntersection g{ uC, vC, Interval(uC - odUse.radius, uC + odUse.radius),
+                                              Interval(vC - odUse.radius, vC + odUse.radius),
                                               false, IntersectionKind::TANGENT };
                         g.deflated = true; g.certifiedOrderTwo = false; g.multiplicity = 3;
-                        g.certRadius = od.radius; g.orderEstimate = od.estimatedOrder;
+                        g.certRadius = odUse.radius; g.orderEstimate = odUse.estimatedOrder;
                         osculating.push_back(g);
                     }
                 }
