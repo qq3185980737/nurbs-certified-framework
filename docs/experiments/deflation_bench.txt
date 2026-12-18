@@ -1,0 +1,31 @@
+==== deflation at multiplicity-two contacts ====
+
+case                           LM res   defl res  iters      res_F    |det J|      |tau|  mult
+parabola vertex - line       0.00e+00   0.00e+00      1   0.00e+00   0.00e+00   4.00e+00     2
+parabola - parabola          0.00e+00   0.00e+00      1   0.00e+00   0.00e+00   4.00e+00     2
+rational arc - line          1.12e-10   0.00e+00      5   0.00e+00   0.00e+00   2.60e+00     2
+arc - arc external           4.86e-10   2.60e-16      4   2.60e-16   2.47e-32   2.12e+00     2
+osculating circle            7.63e-08   1.54e-12     35   1.54e-12   1.33e-12   6.93e-08     3
+near-tangent, gap 1e-6       1.00e-06   1.00e-06      2   1.00e-06   4.44e-16   4.00e+00     0
+
+random tangency batch (parabola + its own tangent line)
+  pairs=200  exact contact=200  multiplicity-2=200  refused=0  Krawczyk-accepted=0
+  mean iters=3.27  mean |Phi|=2.36e-16  mean |tau|=4.09e+00  mean LM residual=6.62e-11
+
+interval order-two certificate (gap tolerance 1e-8)
+  h=1e-03  certified=0  rankDef=1  gapOK=0  gap<=2.00e-03  |det|max=4.44e-13  margin=0.00e+00
+  h=1e-05  certified=0  rankDef=1  gapOK=0  gap<=2.00e-05  |det|max=4.44e-15  margin=0.00e+00
+  h=1e-07  certified=0  rankDef=1  gapOK=0  gap<=2.00e-07  |det|max=4.44e-17  margin=0.00e+00
+  h=1e-09  certified=1  rankDef=1  gapOK=1  gap<=2.00e-09  |det|max=4.44e-19  margin=4.00e+00
+  near-tangent (gap 1e-6) certified=0 (must be 0)
+  osculating pair certified=0 (must be 0)
+
+per-type tangency sweep (50 pairs each)
+  type                            pairs     mult-2 mult>=3  mean it   mean gap
+  quadratic - tangent line           50         50       0     4.00   5.80e-17
+  cubic - tangent line               50         50       0     5.38   5.95e-17
+  rational arc - tangent line        50         50       0     4.10   1.25e-16
+  arc - arc external tangency        50         50       0     4.52   4.61e-16
+  total                             200        200                 
+
+passed 26, failed 0
