@@ -295,6 +295,7 @@ set(NURBS_EXTRA_BENCHES
   bench_deflate_regress
   bench_cover_audit
   bench_locus_squarefree
+  bench_mult5
 )
 foreach(b ${NURBS_EXTRA_BENCHES})
   if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tests/${b}.cpp)

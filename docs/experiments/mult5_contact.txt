@@ -1,0 +1,19 @@
+---- A. order-five contact at the parameter corner (0,0) ----
+     contact: u=2.384186e-06 v=1.589457e-06 mult=3 estimate=0.00 radius=1.00e-11 deflated=1
+  pipeline(on):  proven 0  tangent 791  certified order-two 0  order>=3 1  undecided 369660  undecided-leaf entries 791
+  deflation: attempts 369660  located-but-not-order-two 338728  refused 30932
+  pipeline(off): proven 0  undecided 369660  (complete 0)
+  order estimate: default window (1e-3:1e-6) 0.00, wide window (1e-2:1e-6) 5.00 (true order 5)
+  deflated locator from u=0.0200: converged=1 u=0.000597346 v=0.000398231 (|u-u*|=5.97e-04) mult=3 |det J| there=9.55e-13
+  unit decideContactOrder at the contact: AT_LEAST_THREE  width=1.0e-11  rankDef=1
+---- B. order-five contact interior at (0.5, 0.5) ----
+  pipeline(on):  proven 0  tangent 1295  certified order-two 0  order>=3 0  undecided 240186  undecided-leaf entries 1295
+  deflation: attempts 240186  located-but-not-order-two 203824  refused 36362
+  pipeline(off): proven 0  undecided 240186  (complete 0)
+  order estimate: default window (1e-3:1e-6) 0.00, wide window (1e-2:1e-6) 5.00 (true order 5)
+  deflated locator from u=0.5200: converged=1 u=0.500430349 v=0.500307392 (|u-u*|=4.30e-04) mult=3 |det J| there=2.40e-13
+  unit decideContactOrder at the contact: AT_LEAST_THREE  width=1.0e-11  rankDef=1
+passed 12, failed 0
+
+
+Runtime note: the complete binary (both fixtures, default arguments) measured 769 s wall clock on the reference GCC 11 / WSL environment (single run, no concurrent load).
