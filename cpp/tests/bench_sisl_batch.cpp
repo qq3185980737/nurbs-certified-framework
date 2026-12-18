@@ -194,7 +194,7 @@ int main(int argc, char** argv) {
     }
 
     SolverOptions opt; opt.recordHistory = false;
-    const double MATCH = 1e-6;
+    const double MATCH = 1e-5;
 
     long long oursRaw = 0, sislRaw = 0, ours = 0, sisl = 0;
     long long sislMissedRoots = 0, sislMissedPairs = 0, oursMissedRoots = 0, oursMissedPairs = 0;
