@@ -119,6 +119,7 @@ int main(int argc, char** argv) {
                 "type", "pairs", "roots", "tang", "proven", "undecid", "free", "evalBoxes", "compl", "miss", "time_s");
 
     long long gPairs = 0, gRoots = 0, gTang = 0, gProven = 0, gUndec = 0, gFree = 0, gBoxes = 0, gComplete = 0, gMiss = 0;
+    long long clsTotal = 0, clsDup = 0, clsTangential = 0, clsEnd = 0, clsOther = 0, clsBoxesHit = 0, clsUnhitProven = 0;
     double gTime = 0;
 
     // 与 bench_massive 完全相同的取样顺序：先按类型整池生成，再跨类型配对，
@@ -170,6 +171,52 @@ int main(int argc, char** argv) {
                     if (!covered) ++miss;
                 }
             }
+
+            // 检出-证明对账：每个 d<1e-8 的检出绑定到最近的已证盒。
+            //   同一已证盒收到多个检出 → 相切/近重合根的重复检出（不是未认证）；
+            //   没有任何已证盒接收的检出 → 真未认证，再按成因（端点/相切/其他）归档。
+            {
+                std::vector<int> boxOf(H.size(), -1);
+                for (size_t a = 0; a < H.size(); ++a) {
+                    int best = -1; double bd = 1e30;
+                    for (size_t s = 0; s < en.solutions.size(); ++s) {
+                        if (!en.solutions[s].proven) continue;
+                        const auto& sol = en.solutions[s];
+                        const double tolU = std::max(2 * leafTol, sol.ub.width());
+                        const double tolV = std::max(2 * leafTol, sol.vb.width());
+                        const double du = std::fabs(H[a].u - sol.u), dv = std::fabs(H[a].v - sol.v);
+                        if (du <= tolU && dv <= tolV) {
+                            const double d = std::max(du / tolU, dv / tolV);
+                            if (d < bd) { bd = d; best = (int)s; }
+                        }
+                    }
+                    boxOf[a] = best;
+                    if (best >= 0) continue;
+                    ++clsTotal;
+                    const bool atEnd = (std::fabs(H[a].u - c1.uMin) < 1e-9 || std::fabs(H[a].u - c1.uMax) < 1e-9 ||
+                                        std::fabs(H[a].v - c2.uMin) < 1e-9 || std::fabs(H[a].v - c2.uMax) < 1e-9);
+                    Point2 t1 = evaluateFirstDerivative(c1, H[a].u), t2 = evaluateFirstDerivative(c2, H[a].v);
+                    const double n1 = std::hypot(t1.x, t1.y), n2 = std::hypot(t2.x, t2.y);
+                    const double sinTheta = (n1 > 0 && n2 > 0) ? std::fabs(t1.x * t2.y - t1.y * t2.x) / (n1 * n2) : 0.0;
+                    if (atEnd) ++clsEnd;
+                    else if (sinTheta < 0.05) ++clsTangential;
+                    else { ++clsOther; if (clsOther <= 5) std::printf("    [other] u=%.6f v=%.6f sin=%.3f\n", H[a].u, H[a].v, sinTheta); }
+                }
+                std::vector<int> hits(en.solutions.size(), 0);
+                for (int b : boxOf) if (b >= 0) ++hits[b];
+                for (size_t s = 0; s < hits.size(); ++s) {
+                    if (hits[s] > 0) { ++clsBoxesHit; clsDup += hits[s] - 1; continue; }
+                    if (!en.solutions[s].proven) continue;
+                    ++clsUnhitProven;
+                    double nearest = 1e30;
+                    for (const auto& h : H)
+                        nearest = std::min(nearest, std::max(std::fabs(h.u - en.solutions[s].u), std::fabs(h.v - en.solutions[s].v)));
+                    if (clsUnhitProven <= 12)
+                        std::printf("    [unhit proven box] u=%.6f v=%.6f w=(%.1e,%.1e) nearest detection %.2e (types %d/%d)\n",
+                                    en.solutions[s].u, en.solutions[s].v, en.solutions[s].ub.width(),
+                                    en.solutions[s].vb.width(), nearest, t, t2);
+                }
+            }
         }
         const auto t1 = std::chrono::steady_clock::now();
         const double sec = std::chrono::duration<double>(t1 - t0).count();
@@ -189,7 +236,11 @@ int main(int argc, char** argv) {
     std::printf("          only free boxes can hide a genuine root.\n");
     std::printf("compl = pairs whose every terminal box was decided (strict complete).\n");
     std::printf("miss = heuristic roots outside both proved and undecided boxes (must be 0).\n");
+    std::printf("\ndetections %lld -> certified boxes hit %lld, duplicate detections sharing a box %lld, unboxed %lld (endpoint %lld, tangential %lld, other %lld); proven boxes with no detection %lld\n",
+                gRoots, clsBoxesHit, clsDup, clsTotal, clsEnd, clsTangential, clsOther, clsUnhitProven);
     return (gMiss == 0 && gFree == 0) ? 0 : 2;
 }
+
+
 
 
