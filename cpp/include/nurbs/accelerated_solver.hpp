@@ -137,6 +137,9 @@ CurveIntervalEval curveIntervalHull(const NURBSCurve& c, const Interval& u);
 // （对有理 NURBS 含分母界），保证 c(u) ⊂ c(m) ± L·δ 严格成立（不漏解），
 // 又比凸包区间紧（随 δ→0 收敛）→ 排除测试快且严格。
 CurveIntervalEval curveIntervalStrict(const NURBSCurve& c, const Interval& u);
+// 只含函数值区间（dfx/dfy 为空）：枚举排除测试专用。fx/fy 与 curveIntervalStrict
+// 逐位相同，省去构造导数区间的 10 次曲线求值。
+CurveIntervalEval curveValueStrict(const NURBSCurve& c, const Interval& u);
 
 // 全局枚举解：叶盒解（含证明盒、分类）
 struct GlobalIntersection {

@@ -1,0 +1,58 @@
+==== performance revision, 2026-12-19 (v1.1.10) ====
+
+What changed (behaviour-preserving)
+-----------------------------------
+1. interval_arith.hpp: imul / idiv / isqr computed the same four endpoint
+   products twice (once inside the "_RC_DOWN" block, once inside "_RC_UP"),
+   but RoundingGuard has been a no-op since the nextafter revision, so the
+   second pass was dead work. Both passes produced bit-identical operands;
+   the min/max sets and the single 1-ulp outward widening are unchanged.
+2. accelerated_solver.cpp: curveIntervalStrict always built the derivative
+   intervals dfx/dfy from 5 nodes x 2 sides = 10 extra NURBS evaluations,
+   yet the enumeration's exclusion test (enumerateIntersections) reads only
+   fx/fy -- the derivative intervals there were never used (the Krawczyk
+   proof recomputes its own intervals in proveUniqueInBox). New entry point
+   curveValueStrict() computes fx/fy with the identical operation order and
+   skips the 10 samples; curveIntervalStrict keeps the old behaviour for the
+   cold caller. The 10 samples were the dominant per-box cost.
+3. bench_cover_audit.cpp: the enumeration of the 9,000 pairs is now spread
+   over all cores (std::thread, NURBS_THREADS overrides); aggregation is a
+   sum over independent pairs, so no count can change.
+
+Verification (all on the same machine, g++ -O2, WSL Ubuntu 22.04)
+-----------------------------------------------------------------
+(a) Bit-identical counters. bench_cover_audit 1000, 9,000 pairs, compared
+    column by column against ../docs/experiments/cover_audit_9000.txt
+    (time column excluded): every per-type row and the TOTAL row match
+    exactly -- 4,755 detections / 4,678 proven / 0 tang / 83 duplicate /
+    947,736 undecided / 86,335 free / 119,979,534 evaluated boxes /
+    7,395 complete / 0 miss, deflation columns all zero.
+(b) Second data set unchanged. bench_sisl_batch 550 --enum (4,950 pairs,
+    complete mode): ours 4,612 (raw 4,612, dup 0), SISL 4,688 (raw 4,722,
+    dup 34), SISL-only 198 roots over 161 pairs, ours-only 124 over 119
+    pairs, mean roots/pair 0.9317 vs 0.9471 -- identical to the numbers in
+    the archived run.
+(c) Tangency fixtures unchanged: bench_mult5, 14 passed / 0 failed.
+
+Timings
+-------
+                                     before      after     factor
+bench_cover_audit, 900 pairs, 1 thread   23.90 s     8.45 s    2.83x
+bench_cover_audit, 9,000 pairs, serial  256.65 s   ~84.5 s    3.0x  (extrapolated
+                                                                  from the 900-pair
+                                                                  serial ratio)
+bench_cover_audit, 9,000 pairs, 8 threads   -       38.86 s    6.6x vs serial before
+bench_sisl_batch 550 --enum (4,950 pairs) 761 s     556.78 s   1.37x
+
+The SISL batch gains less because only the enumeration part is the changed
+code; the SISL calls, the 1e-6 clustering and the residual classification of
+unmatched roots run outside it.
+
+Platform note
+-------------
+All numbers above are g++ -O2 under WSL. The manuscript's timings (154 ms per
+pair, 761 s for this batch) are MSVC Release on Windows 11 on the Ryzen 7
+7840HS, i.e. a different compiler and platform. They are therefore NOT
+replaced by these figures; the change is behaviour-preserving and the paper's
+counts stand as published. Anyone rebuilding the repository now gets the
+faster path on the same source.

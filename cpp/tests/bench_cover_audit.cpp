@@ -23,6 +23,8 @@
 #include <vector>
 #include <string>
 #include <chrono>
+#include <thread>
+#include <atomic>
 
 using namespace nurbs;
 
@@ -136,6 +138,33 @@ int main(int argc, char** argv) {
         long long att = 0, cert = 0, deflBox = 0, osc = 0, ref = 0, pairsWithDefl = 0;
         const auto t0 = std::chrono::steady_clock::now();
         long long typeDup = 0, typeUnhit = 0;
+
+        // ---- 跨对并行（2026-12-19）----
+        // 枚举是每对独立的工作，聚合量全部是求和，因此并行不改变任何计数。
+        // 线程数取 NURBS_THREADS，缺省为 hardware_concurrency；串行等价于 1 线程。
+        std::vector<GlobalEnumerationResult> ens(perType);
+        {
+            int nThreads = (int)std::thread::hardware_concurrency();
+            if (const char* env = std::getenv("NURBS_THREADS")) {
+                const int v = std::atoi(env);
+                if (v > 0) nThreads = v;
+            }
+            if (nThreads < 1) nThreads = 1;
+            std::atomic<int> next{0};
+            auto worker = [&]() {
+                for (;;) {
+                    const int i = next.fetch_add(1);
+                    if (i >= perType) break;
+                    const int t2w = (t + 1 + i % 8) % NUM_TYPES;
+                    ens[i] = enumerateIntersections(pool[t][i], pool[t2w][i], leafTol);
+                }
+            };
+            std::vector<std::thread> th;
+            for (int k = 1; k < nThreads; ++k) th.emplace_back(worker);
+            worker();
+            for (auto& x : th) x.join();
+        }
+
         for (int i = 0; i < perType; ++i) {
             int t2 = (t + 1 + i % 8) % NUM_TYPES;
             const NURBSCurve& c1 = pool[t][i];
@@ -156,8 +185,8 @@ int main(int argc, char** argv) {
             roots += (long long)H.size();
             tang += (long long)T.size();
 
-            // 区间细分枚举：proven / undecided
-            GlobalEnumerationResult en = enumerateIntersections(c1, c2, leafTol);
+            // 区间细分枚举：proven / undecided（结果已在并行阶段算好）
+            const GlobalEnumerationResult& en = ens[i];
             proven += en.provenCount;
             undec += en.undecidedCount;
             freeb += en.undecidedFreeCount;

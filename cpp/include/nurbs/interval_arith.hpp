@@ -59,44 +59,36 @@ inline Interval isub(const Interval& a, const Interval& b) {
     NURBS_OUTWARD(r.lo, r.hi);
     return r;
 }
+// 2026-12-19：四个端点乘积只算一次。
+// 上一版本在 _RC_DOWN 与 _RC_UP 两个块里各算一遍相同的 m1..m4，而 RoundingGuard
+// 已是空实现（舍入模式从不切换），两遍结果逐位相同，第二遍纯属历史残留。
+// 删除后 min/max 的取值集合与向外 1 ulp 的扩宽都未变，故所有区间结果逐位不变。
 inline Interval imul(const Interval& a, const Interval& b) {
-    Interval r;
-    { RoundingGuard g(NURBS_RC_DOWN);
-      double m1 = a.lo * b.lo, m2 = a.lo * b.hi, m3 = a.hi * b.lo, m4 = a.hi * b.hi;
-      r.lo = std::fmin(std::fmin(m1, m2), std::fmin(m3, m4)); }
-    { RoundingGuard g(NURBS_RC_UP);
-      double m1 = a.lo * b.lo, m2 = a.lo * b.hi, m3 = a.hi * b.lo, m4 = a.hi * b.hi;
-      r.hi = std::fmax(std::fmax(m1, m2), std::fmax(m3, m4)); }
+    const double m1 = a.lo * b.lo, m2 = a.lo * b.hi, m3 = a.hi * b.lo, m4 = a.hi * b.hi;
+    Interval r(std::fmin(std::fmin(m1, m2), std::fmin(m3, m4)),
+               std::fmax(std::fmax(m1, m2), std::fmax(m3, m4)));
     NURBS_OUTWARD(r.lo, r.hi);
     return r;
 }
 inline Interval idiv(const Interval& a, const Interval& b) {
     if (b.lo <= 0.0 && b.hi >= 0.0) return Interval::empty();
-    Interval r;
-    { RoundingGuard g(NURBS_RC_DOWN);
-      r.lo = std::fmin(std::fmin(a.lo / b.lo, a.lo / b.hi),
-                       std::fmin(a.hi / b.lo, a.hi / b.hi)); }
-    { RoundingGuard g(NURBS_RC_UP);
-      r.hi = std::fmax(std::fmax(a.lo / b.lo, a.lo / b.hi),
-                       std::fmax(a.hi / b.lo, a.hi / b.hi)); }
+    const double q1 = a.lo / b.lo, q2 = a.lo / b.hi, q3 = a.hi / b.lo, q4 = a.hi / b.hi;
+    Interval r(std::fmin(std::fmin(q1, q2), std::fmin(q3, q4)),
+               std::fmax(std::fmax(q1, q2), std::fmax(q3, q4)));
     NURBS_OUTWARD(r.lo, r.hi);
     return r;
 }
 inline Interval isqrt(const Interval& a) {
     if (a.lo < 0.0) return Interval::empty();
-    Interval r;
-    { RoundingGuard g(NURBS_RC_DOWN); r.lo = std::sqrt(a.lo); }
-    { RoundingGuard g(NURBS_RC_UP);   r.hi = std::sqrt(a.hi); }
+    Interval r(std::sqrt(a.lo), std::sqrt(a.hi));
     NURBS_OUTWARD(r.lo, r.hi);
     return r;
 }
 inline Interval isqr(const Interval& a) {
-    Interval r;
-    { RoundingGuard g(NURBS_RC_DOWN);
-      r.lo = std::fmin(a.lo * a.lo, a.hi * a.hi);
-      if (a.lo < 0.0 && a.hi > 0.0) r.lo = 0.0; }
-    { RoundingGuard g(NURBS_RC_UP);
-      r.hi = std::fmax(a.lo * a.lo, a.hi * a.hi); }
+    const double s1 = a.lo * a.lo, s2 = a.hi * a.hi;
+    double lo = std::fmin(s1, s2);
+    if (a.lo < 0.0 && a.hi > 0.0) lo = 0.0;
+    Interval r(lo, std::fmax(s1, s2));
     NURBS_OUTWARD(r.lo, r.hi);
     return r;
 }

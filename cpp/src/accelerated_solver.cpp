@@ -537,7 +537,7 @@ CurveIntervalEval curveIntervalHull(const NURBSCurve& c, const Interval& u) {
 // 严格上界，用导数控制点凸包范数上界构造（对有理 NURBS 含分母界）：
 //   c' = (C'W − C W')/W² → |c'| ≤ (|C'|·Wmax + |C|·|W'|max) / wmin²。
 // 该区间随 δ→0 收敛到点值（比凸包紧），又严格包含真值（不漏解），故可作快速剪枝。
-CurveIntervalEval curveIntervalStrict(const NURBSCurve& c, const Interval& u) {
+CurveIntervalEval curveValueStrict(const NURBSCurve& c, const Interval& u) {
     const int p = c.degree;
     const auto& K = c.knots;
     const int n = (int)c.controlPoints.size();
@@ -569,6 +569,23 @@ CurveIntervalEval curveIntervalStrict(const NURBSCurve& c, const Interval& u) {
     const double E = L * half;
     const Interval fx(pm.first.x - E, pm.first.x + E);
     const Interval fy(pm.first.y - E, pm.first.y + E);
+    return { fx, fy, Interval::empty(), Interval::empty() };
+}
+
+// 2026-12-19：枚举的排除测试只读 fx/fy，从不读 dfx/dfy（见 enumerateIntersections
+// 第 801–803 行，导数区间由 proveUniqueInBox 另算）。而 curveIntervalStrict 为构造
+// 导数区间要做 5 个节点 × 2 侧共 10 次 evaluatePointAndDerivative，占每盒代价的
+// 绝大多数，却无人读取。拆出只算函数值的入口后，fx/fy 的运算顺序与原来逐字相同，
+// 所以排除判定逐位不变；10 次采样只在真正需要导数区间的冷路径上付。
+CurveIntervalEval curveIntervalStrict(const NURBSCurve& c, const Interval& u) {
+    const CurveIntervalEval v = curveValueStrict(c, u);
+    const Interval fx = v.fx, fy = v.fy;
+    const int p = c.degree;
+    const auto& K = c.knots;
+    const int n = (int)c.controlPoints.size();
+    const double a = std::max(u.lo, c.uMin), b = std::min(u.hi, c.uMax);
+    const double m = 0.5 * (a + b), half = 0.5 * (b - a);
+    const auto pm = evaluatePointAndDerivative(c, m);
     // 导数区间（证明用）：中心 + 数值二阶采样（叶盒窄时紧）
     const int S = 5;
     double Ldx = 0, Ldy = 0;
@@ -798,7 +815,7 @@ GlobalEnumerationResult enumerateIntersections(const NURBSCurve& c1, const NURBS
         ++res.evaluatedBoxes;
         // 严格一致收敛区间排除测试：f = c1 - c2 的任一分量区间不含 0 → 该盒无交点，
         // 安全排除（Lipschitz 常数取自导数控制点凸包上界，严格不漏）。
-        const auto h1 = curveIntervalStrict(c1, ub), h2 = curveIntervalStrict(c2, vb);
+        const auto h1 = curveValueStrict(c1, ub), h2 = curveValueStrict(c2, vb);
         const Interval f1 = isub(h1.fx, h2.fx), f2 = isub(h1.fy, h2.fy);
         if (f1.isEmpty() || f2.isEmpty() || !f1.contains(0.0) || !f2.contains(0.0)) continue;
         const double wu = ub.width(), wv = vb.width();
