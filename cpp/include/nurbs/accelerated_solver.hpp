@@ -147,9 +147,10 @@ struct GlobalIntersection {
     // deflation 接管：Krawczyk 在重根处必然失败（det J = 0），
     // 该根由行列式增广系统定位，并由区间 order-two 证书给出重数与包络半径。
     bool deflated = false;          // 是否由 deflated 相切求解给出
-    bool certifiedOrderTwo = false; // 区间三项断言是否通过
-    int multiplicity = 0;           // 2 = 恰二；3 = ≥3（osculating，拒绝认证）
-    double certRadius = 0.0;        // 认证包络半径 h（参数单位）
+    bool certifiedOrderTwo = false; // 区间断言是否通过（含 det J 沿接触方向变号）
+    int multiplicity = 0;           // 2 = 恰二（有证书）；3 = 阶 ≥3（只报定位与估计阶）
+    double certRadius = 0.0;        // 认证/判定所用包络半径 h（参数单位）
+    double orderEstimate = 0.0;     // 接触阶的数值估计（det J 的消失阶 +1），非证书
 };
 struct GlobalEnumerationResult {
     std::vector<GlobalIntersection> solutions;
@@ -170,8 +171,10 @@ struct GlobalEnumerationResult {
     int deflationAttempts = 0;   // 实际发起 deflation 的未决盒数
     int deflatedCertified = 0;   // 认证为 order-two 接触的根数（按参数聚类后）
     int deflatedBoxes = 0;       // 归属这些认证根的未决盒数
-    int deflatedOsculating = 0;  // 定位到接触但重数 ≥3，拒绝认证的根数
-    int deflatedRefused = 0;     // 定位失败（无精确接触/收敛到盒外）的尝试数
+    int deflatedOsculating = 0;  // 定位到接触但重数 ≠ 2 的尝试数（含无法判定的）
+    int deflatedAtLeastThree = 0;// 判为"阶 ≥3"并报出定位的接触数（按参数聚类后，无证书）
+    int atLeastThreeCount = 0;   // 解列表中 multiplicity==3 的条目数
+    int deflatedRefused = 0;     // 定位失败（无精确接触/收敛到盒外/证书未过）的尝试数
     // 盒数预算：终止时仍未细分的栈内容单独报出，绝不静默丢弃。
     bool budgetExceeded = false;
     long long pendingBoxes = 0;

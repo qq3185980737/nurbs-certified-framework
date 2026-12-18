@@ -94,7 +94,7 @@ Pair arcsExternal(double r1, double r2) {
     return { "arc - arc external", a, b };
 }
 
-struct Stats { long long pairs = 0, certified = 0, decidedWithout = 0, boxes = 0, oscul = 0; double rsum = 0, rmax = 0; };
+struct Stats { long long pairs = 0, certified = 0, decidedWithout = 0, boxes = 0, oscul = 0, spurious = 0; double rsum = 0, rmax = 0; };
 void report(const char* name, const Stats& s) {
     std::printf("  %-30s %5lld pairs, certified %5lld (%.1f%%), mean h %.1e, max h %.1e, "
                 "boxes taken over %6lld, decided w/o deflation %lld\n",
@@ -121,6 +121,7 @@ int main() {
         for (const auto& s : on.solutions)
             if (s.deflated && s.certifiedOrderTwo && s.multiplicity == 2) { ++cert; h = std::max(h, s.certRadius); }
         sA.pairs++; sA.certified += (cert == 1); sA.boxes += on.deflatedBoxes;
+        sA.spurious += (on.deflatedAtLeastThree > 0);
         if (cert == 1) { sA.rsum += h; sA.rmax = std::max(sA.rmax, h); }
         if (off.undecidedCount > 0 && off.deflatedCertified == 0) ++sA.decidedWithout;
         // 关闭 deflation 时该对必然有未决盒、且无任何证明
@@ -140,6 +141,7 @@ int main() {
         for (const auto& s : on.solutions)
             if (s.deflated && s.certifiedOrderTwo) { ++cert; h = std::max(h, s.certRadius); }
         sB.pairs++; sB.certified += (cert == 1); sB.boxes += on.deflatedBoxes;
+        sB.spurious += (on.deflatedAtLeastThree > 0);
         if (cert == 1) { sB.rsum += h; sB.rmax = std::max(sB.rmax, h); }
         if (off.undecidedCount > 0 && off.deflatedCertified == 0) ++sB.decidedWithout;
     }
@@ -155,6 +157,7 @@ int main() {
         for (const auto& s : on.solutions)
             if (s.deflated && s.certifiedOrderTwo) { ++cert; h = std::max(h, s.certRadius); }
         sC.pairs++; sC.certified += (cert == 1); sC.boxes += on.deflatedBoxes;
+        sC.spurious += (on.deflatedAtLeastThree > 0);
         if (cert == 1) { sC.rsum += h; sC.rmax = std::max(sC.rmax, h); }
         if (off.undecidedCount > 0 && off.deflatedCertified == 0) ++sC.decidedWithout;
     }
@@ -170,6 +173,7 @@ int main() {
         for (const auto& s : on.solutions)
             if (s.deflated && s.certifiedOrderTwo) { ++cert; h = std::max(h, s.certRadius); }
         sD.pairs++; sD.certified += (cert == 1); sD.boxes += on.deflatedBoxes;
+        sD.spurious += (on.deflatedAtLeastThree > 0);
         if (cert == 1) { sD.rsum += h; sD.rmax = std::max(sD.rmax, h); }
         if (off.undecidedCount > 0 && off.deflatedCertified == 0) ++sD.decidedWithout;
     }
@@ -184,6 +188,8 @@ int main() {
     std::printf("  %-30s %5lld pairs, certified %5lld (%.1f%%)\n", "TOTAL", tot, certTot, 100.0 * certTot / tot);
 
     check(certTot == tot, "every constructed tangency certified through the pipeline");
+    check(sA.spurious + sB.spurious + sC.spurious + sD.spurious == 0,
+          "an order-two tangency is never additionally reported as order >= 3");
     check(sA.decidedWithout == PER && sB.decidedWithout == PER &&
           sC.decidedWithout == PER && sD.decidedWithout == PER,
           "without the deflated pass every such pair stays undecided");
@@ -197,11 +203,36 @@ int main() {
         std::printf("\n  B. no-contact guard: near-tangent pair (gap 1e-6) -> deflated certified %d\n",
                     en.deflatedCertified);
         check(en.deflatedCertified == 0, "near-tangent pair must not be certified");
+        check(en.deflatedAtLeastThree == 0, "near-tangent pair must not be reported as order >= 3");
         NURBSCurve osc = quarterCircle({ 0.5, -0.25 }, 0.5, 0.0);
         GlobalEnumerationResult en2 = enumerateIntersections(p, osc, 1e-4, 0, true);
-        std::printf("     osculating pair (order >= 3) -> deflated certified %d, osculating reports %d\n",
-                    en2.deflatedCertified, en2.deflatedOsculating);
+        std::printf("     osculating pair (order >= 3) -> deflated certified %d, osculating reports %d, "
+                    "order->=3 contacts %d\n",
+                    en2.deflatedCertified, en2.deflatedOsculating, en2.deflatedAtLeastThree);
         check(en2.deflatedCertified == 0, "order-three contact must not be certified as order two");
+        // 三档判定：阶 ≥3 必须给出定位 + 宽度 + 数值阶估计，而不是一句"拒绝"
+        check(en2.deflatedAtLeastThree >= 1, "osculating contact located and reported as order >= 3");
+        double est = 0.0, rad = 0.0, margin = -1.0;
+        int cnt3 = 0;
+        for (const auto& s : en2.solutions) {
+            if (s.multiplicity != 3) continue;
+            ++cnt3;
+            est = std::max(est, s.orderEstimate);
+            rad = std::max(rad, s.certRadius);
+            check(!s.certifiedOrderTwo, "order >= 3 entry carries no order-two certificate");
+        }
+        std::printf("     order>=3 entries %d, estimated order %.2f, judgement radius %.0e\n",
+                    cnt3, est, rad);
+        check(cnt3 == en2.deflatedAtLeastThree, "one solution entry per reported order->=3 contact");
+        check(est > 2.6 && est < 3.4, "estimated contact order of the osculating pair is about three");
+        // 单元级：同一对直接走三档判定
+        const DeflationResult dr = deflateContact(p, osc, 0.45, 0.85, 60);
+        const OrderDecision od = decideContactOrder(p, osc, dr.u, dr.v, 1e-8);
+        std::printf("     decideContactOrder: kind=%d radius=%.0e est order %.2f (mult %d)\n",
+                    (int)od.kind, od.radius, od.estimatedOrder, dr.multiplicity);
+        check(od.kind == ContactOrder::AT_LEAST_THREE, "unit: osculating pair classified as order >= 3");
+        check(od.kind != ContactOrder::ORDER_TWO, "unit: order >= 3 is never certified as order two");
+        check(od.estimatedOrder > 2.6 && od.estimatedOrder < 3.4, "unit: estimated order about three");
     }
 
     std::printf("\n==== %d passed, %d failed ====\n", g_pass, g_fail);

@@ -850,6 +850,7 @@ GlobalEnumerationResult enumerateIntersections(const NURBSCurve& c1, const NURBS
     // order-two 证书判重数并给包络半径；认证失败一律维持未决，
     // 绝不把"看起来像相切"升级成证书。
     std::vector<GlobalIntersection> deflated;
+    std::vector<GlobalIntersection> osculating;   // 定位到但只判"阶 ≥3"的接触（不发证书）
     if (deflateUndecided) {
         const double kGapGate = 1e-9;        // 盒中心已重合到 1e-9 以内：接触候选
         const double kCondGate = 100.0;      // 或近奇异到 cond ≥ 100（相切带）
@@ -884,15 +885,30 @@ GlobalEnumerationResult enumerateIntersections(const NURBSCurve& c1, const NURBS
             }
             const double uC = std::min(std::max(d.u, c1.uMin), c1.uMax);
             const double vC = std::min(std::max(d.v, c2.uMin), c2.uMax);
-            if (d.multiplicity != 2) { ++res.deflatedOsculating; continue; }
-            OrderTwoCertificate cert;
-            double h = 0.0;
-            for (const double cand : { 1e-7, 1e-8, 1e-9, 1e-10, 1e-11 }) {
-                cert = certifyOrderTwo(c1, c2, Interval(d.u - cand, d.u + cand),
-                                       Interval(d.v - cand, d.v + cand), kGapTol);
-                if (cert.certified) { h = cand; break; }
+            if (d.multiplicity != 2) {
+                ++res.deflatedOsculating;
+                // 三档判定：只有"二阶系统在最小宽度上仍停摆（τ 已消失、det J 无变号、
+                // 近奇异且间隙达标）"才报"阶 ≥3"，且只报定位与估计阶，不发证书。
+                const OrderDecision od = decideContactOrder(c1, c2, uC, vC, kGapTol);
+                if (od.kind == ContactOrder::AT_LEAST_THREE) {
+                    bool merged = false;
+                    for (const auto& g : osculating)
+                        if (std::fabs(g.u - uC) <= kClusterTol && std::fabs(g.v - vC) <= kClusterTol) { merged = true; break; }
+                    if (!merged) {
+                        GlobalIntersection g{ uC, vC, Interval(uC - od.radius, uC + od.radius),
+                                              Interval(vC - od.radius, vC + od.radius),
+                                              false, IntersectionKind::TANGENT };
+                        g.deflated = true; g.certifiedOrderTwo = false; g.multiplicity = 3;
+                        g.certRadius = od.radius; g.orderEstimate = od.estimatedOrder;
+                        osculating.push_back(g);
+                    }
+                }
+                continue;
             }
-            if (!cert.certified) { ++res.deflatedRefused; continue; }
+            // 重数恰为二：用三档判定里的 ORDER_TWO 分支（含 det J 变号，介值定理给出零点）
+            const OrderDecision od = decideContactOrder(c1, c2, uC, vC, kGapTol);
+            if (od.kind != ContactOrder::ORDER_TWO) { ++res.deflatedRefused; continue; }
+            const double h = od.radius;
             // 一个真实接触会被多个叶盒命中，按参数聚类后只报一次
             bool merged = false;
             for (const auto& g : deflated)
@@ -904,6 +920,18 @@ GlobalEnumerationResult enumerateIntersections(const NURBSCurve& c1, const NURBS
             deflated.push_back(g);
         }
         res.deflatedCertified = (int)deflated.size();
+        // 同一接触的邻域盒可能既认证成"重数二"、又从另一盒报出"阶 ≥3"；
+        // 认证书更强，凡落在认证接触 kClusterTol 内的 ≥3 报告一律并入前者。
+        if (!osculating.empty() && !deflated.empty()) {
+            std::vector<GlobalIntersection> kept;
+            for (const auto& g : osculating) {
+                bool dup = false;
+                for (const auto& d2 : deflated)
+                    if (std::fabs(g.u - d2.u) <= kClusterTol && std::fabs(g.v - d2.v) <= kClusterTol) { dup = true; break; }
+                if (!dup) kept.push_back(g);
+            }
+            osculating.swap(kept);
+        }
     }
     // 命题 1(c) 的未决盒：终端叶盒里既未被区间排除（无解证明）、
     // 又未被 Krawczyk 接受的部分。统计单位是“盒”而非“解”，
@@ -945,8 +973,12 @@ GlobalEnumerationResult enumerateIntersections(const NURBSCurve& c1, const NURBS
         if (!dup) res.solutions.push_back(b);
     }
     for (const auto& g : deflated) res.solutions.push_back(g);
+    for (const auto& g : osculating) res.solutions.push_back(g);
+    res.deflatedAtLeastThree = (int)osculating.size();
     for (const auto& s : res.solutions) {
         if (s.proven) res.provenCount++;
+        // 阶 ≥3 的接触是"已定位但未认证"，不是"疑似相切"，单独计数
+        else if (s.multiplicity == 3) res.atLeastThreeCount++;
         else if (!s.certifiedOrderTwo) res.tangentCount++;   // 已由 deflated 证书判定的不计入“疑似”
     }
     // complete 的语义是“每个终端叶盒都被判定”，因此必须由 undecided 计数推出。

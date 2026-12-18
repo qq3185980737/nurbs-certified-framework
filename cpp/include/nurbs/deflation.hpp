@@ -35,6 +35,7 @@
 #include "nurbs_core.hpp"
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 namespace nurbs {
 
@@ -177,6 +178,7 @@ struct OrderTwoCertificate {
     bool rankDeficient = false;
     bool orderTwo = false;
     bool gapWithinTolerance = false;
+    bool signChange = false;     // det J 在 λ 方向上变号（介值定理给出盒内零点）
     double gapUpper = 0;
     double detAbsMax = 0;
     double orderMargin = 0;
@@ -244,7 +246,142 @@ inline OrderTwoCertificate certifyOrderTwo(const NURBSCurve& c1, const NURBSCurv
     if (tau.contains(0.0)) return out;
     out.orderMargin = std::min(std::abs(tau.lo), std::abs(tau.hi));
     out.orderTwo = true;
+
+    // det J 沿接触方向必须变号：由介值定理，盒内确实存在 det J = 0 的点，
+    // 从而"接触"，而不是把 det J 只是很小的横截点误当接触。重数 ≥3（osculating）
+    // 在这里被排除——那时 det J 沿 λ 是偶重零点，两侧同号。
+    // 变号幅度须显著高于求值噪声（|det| ~ 1e-16 量级），故要求两端都超过 1e-13·scale。
+    auto detAt = [&](double u, double v) {
+        const Jacobian2 J2 = detail::jacobianAt(localJet(c1, u), localJet(c2, v));
+        return J2.det();
+    };
+    const double scale = std::max(1.0, std::hypot(a.d1.x, a.d1.y) * std::hypot(b.d1.x, b.d1.y));
+    const double dPlus = detAt(um + hu * l0, vm + hv * l1);
+    const double dMinus = detAt(um - hu * l0, vm - hv * l1);
+    const double detNoise = 1e-13 * scale;
+    const bool plusIn = (um + hu * l0 >= c1.uMin && um + hu * l0 <= c1.uMax &&
+                         vm + hv * l1 >= c2.uMin && vm + hv * l1 <= c2.uMax);
+    const bool minusIn = (um - hu * l0 >= c1.uMin && um - hu * l0 <= c1.uMax &&
+                          vm - hv * l1 >= c2.uMin && vm - hv * l1 <= c2.uMax);
+    if (plusIn && minusIn) {
+        if (!(dPlus * dMinus < 0.0 && std::min(std::abs(dPlus), std::abs(dMinus)) > detNoise)) return out;
+    } else {
+        // 接触落在参数域边界（含两域角点相切）：只能单侧取样。判"该点处 det J 为单零点"：
+        // det(中心)≈0，内侧一格、两格同号且都高于噪声，幅值比接近 2（二重零点时为 4）。
+        const double dCenter = detAt(um, vm);
+        if (std::abs(dCenter) > detNoise) return out;
+        // 可行方向：优先 ±λ；都被挡住则把 λ 的每个分量翻转指向域内（角点情形）
+        double cand[6][2];
+        int nc = 0;
+        cand[nc][0] = l0;  cand[nc][1] = l1;  ++nc;
+        cand[nc][0] = -l0; cand[nc][1] = -l1; ++nc;
+        const double s0 = (um + hu * l0 <= c1.uMax && um + hu * l0 >= c1.uMin) ? 1.0 : -1.0;
+        const double s1 = (vm + hv * l1 <= c2.uMax && vm + hv * l1 >= c2.uMin) ? 1.0 : -1.0;
+        cand[nc][0] = s0 * l0; cand[nc][1] = s1 * l1; ++nc;
+        cand[nc][0] = l0;      cand[nc][1] = s1 * l1; ++nc;
+        cand[nc][0] = s0 * l0; cand[nc][1] = l1;      ++nc;
+        bool simpleZero = false;
+        for (int k = 0; k < nc && !simpleZero; ++k) {
+            const double a0 = um + hu * cand[k][0], b0 = vm + hv * cand[k][1];
+            const double a1 = um + 2 * hu * cand[k][0], b1 = vm + 2 * hv * cand[k][1];
+            if (a0 < c1.uMin || a0 > c1.uMax || b0 < c2.uMin || b0 > c2.uMax) continue;
+            if (a1 < c1.uMin || a1 > c1.uMax || b1 < c2.uMin || b1 > c2.uMax) continue;
+            const double d1v = detAt(a0, b0), d2v = detAt(a1, b1);
+            if (d1v * d2v > 0.0 && std::min(std::abs(d1v), std::abs(d2v)) > detNoise &&
+                std::abs(d2v) / std::abs(d1v) <= 3.0)
+                simpleZero = true;
+        }
+        if (!simpleZero) return out;
+    }
+    out.signChange = true;
     out.certified = true;
+    return out;
+}
+
+// ---------------------------------------------------------------------------
+// 接触阶的三档判定
+// ---------------------------------------------------------------------------
+// 重数恰为二可以被区间包含判定（τ 区间不含 0：二阶项非零，是"开条件"）。
+// 重数 ≥3 不能：τ = 0 是沿接触方向的点式等式，属于测度零条件，任何非退化盒
+// 都无法把"τ 恰为零"与"τ 很小"区分开。因此这里给的不是"阶数证书"，而是
+// 一个可判定性说明：
+//   ORDER_TWO         —— τ 区间排除 0，阶恰为二（有证书，含包络半径）
+//   AT_LEAST_THREE    —— 在最小盒宽 hMin 上仍有 0 ∈ τ 且 0 ∈ det J、间隙达标，
+//                        即二阶系统在该宽度上已停止区分：报"不是二阶"，并给出
+//                        该最小宽度；不宣称具体阶数
+//   NONE              —— 连接触都不成立（间隙超额 / det J 不含 0）
+// 另给一个纯数值的阶估计 estimateContactOrder（对数斜率），只用于报告，
+// 绝不升级为证书，正文中与证书严格区分。
+enum class ContactOrder { NONE = 0, ORDER_TWO = 2, AT_LEAST_THREE = 3 };
+
+struct OrderDecision {
+    ContactOrder kind = ContactOrder::NONE;
+    double radius = 0.0;         // 证书/判定所用的盒半宽
+    double orderMargin = 0.0;    // τ 区间到 0 的距离（仅 ORDER_TWO 有意义）
+    double gapUpper = 0.0;
+    double detAbsMax = 0.0;
+    bool rankDeficient = false;
+    double estimatedOrder = 0.0; // 数值阶估计（非证书）
+};
+
+// 沿右零方向 λ 采样 det J：二阶接触时 det J ~ s（单零点），三阶接触时 det J ~ s²
+// （偶重零点），故几何接触阶 m ≈ 1 + det J 的消失阶。只作报告量：取中位斜率，
+// 且要求 det J 在各样本上都显著高于求值噪声，否则返回 0（不可估）。
+inline double estimateContactOrder(const NURBSCurve& c1, const NURBSCurve& c2,
+                                   double u0, double v0, double hMax = 1e-3, double hMin = 1e-6) {
+    const LocalJet a0 = localJet(c1, u0), b0 = localJet(c2, v0);
+    const Jacobian2 Jm = detail::jacobianAt(a0, b0);
+    double l0 = -Jm.j01, l1 = Jm.j00;
+    const double m = std::max(std::abs(l0), std::abs(l1));
+    if (m < 1e-300) return 0.0;
+    l0 /= m; l1 /= m;
+    double best = -1.0;
+    double prevT = 0.0, prevD = 0.0;
+    for (double t = hMax; t >= hMin * 0.999; t /= 10.0) {
+        const double uu = u0 + t * l0, vv = v0 + t * l1;
+        // 越过参数域会被钳位，样本失真，直接跳过
+        if (uu < c1.uMin - 1e-12 || uu > c1.uMax + 1e-12 ||
+            vv < c2.uMin - 1e-12 || vv > c2.uMax + 1e-12) { prevT = 0.0; continue; }
+        const Jacobian2 J2 = detail::jacobianAt(localJet(c1, uu), localJet(c2, vv));
+        const double d = std::abs(J2.det());
+        if (prevT > 0.0 && prevD > 1e-13 && d > 1e-13)
+            best = std::max(best, std::log(prevD / d) / std::log(prevT / t));
+        prevT = t; prevD = d;
+    }
+    if (best < 0.3) return 0.0;   // 采样不出幂律（det J 恒为 0 或噪声主导）
+    return 1.0 + best;
+}
+
+// 逐级缩小 h 求判定：先试 ORDER_TWO，若在最小宽度上 τ 仍含 0 则判 AT_LEAST_THREE。
+inline OrderDecision decideContactOrder(const NURBSCurve& c1, const NURBSCurve& c2,
+                                        double u0, double v0, double gapTol = 1e-8,
+                                        double hMin = 1e-11) {
+    OrderDecision out;
+    out.estimatedOrder = estimateContactOrder(c1, c2, u0, v0);
+    for (double h = 1e-7; h >= hMin * 0.999; h /= 10.0) {
+        const OrderTwoCertificate c = certifyOrderTwo(c1, c2, Interval(u0 - h, u0 + h),
+                                                      Interval(v0 - h, v0 + h), gapTol);
+        out.radius = h; out.gapUpper = c.gapUpper; out.detAbsMax = c.detAbsMax;
+        out.rankDeficient = c.rankDeficient;
+        if (c.certified) {
+            out.kind = ContactOrder::ORDER_TWO;
+            out.orderMargin = c.orderMargin;
+            return out;
+        }
+    }
+    // 到最小宽度仍未认证：只有"秩亏 + 间隙达标 + 不出现变号（偶重零点）+ τ 已消失"
+    // 才算"不是二阶"，即至少三阶。此时给出该最小宽度，不宣称具体阶数。
+    const OrderTwoCertificate c = certifyOrderTwo(c1, c2, Interval(u0 - hMin, u0 + hMin),
+                                                  Interval(v0 - hMin, v0 + hMin), gapTol);
+    out.radius = hMin; out.gapUpper = c.gapUpper; out.detAbsMax = c.detAbsMax;
+    out.rankDeficient = c.rankDeficient; out.orderMargin = 0.0;
+    const Jacobian2 Jm = detail::jacobianAt(localJet(c1, u0), localJet(c2, v0));
+    const double nrm2 = Jm.j00 * Jm.j00 + Jm.j01 * Jm.j01 + Jm.j10 * Jm.j10 + Jm.j11 * Jm.j11;
+    const double det = Jm.det();
+    const double cond = (std::abs(det) > 1e-300) ? nrm2 / std::abs(det) : 1e300;
+    const bool nearSingular = cond >= 1e4;
+    if (c.rankDeficient && c.gapWithinTolerance && !c.signChange && nearSingular)
+        out.kind = ContactOrder::AT_LEAST_THREE;
     return out;
 }
 

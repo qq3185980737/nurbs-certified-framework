@@ -12,6 +12,8 @@
   TOTAL                            400 pairs, certified   400 (100.0%)
 
   B. no-contact guard: near-tangent pair (gap 1e-6) -> deflated certified 0
-     osculating pair (order >= 3) -> deflated certified 0, osculating reports 531
+     osculating pair (order >= 3) -> deflated certified 0, osculating reports 531, order->=3 contacts 1
+     order>=3 entries 1, estimated order 2.99, judgement radius 1e-11
+     decideContactOrder: kind=3 radius=1e-11 est order 2.99 (mult 3)
 
-==== 104 passed, 0 failed ====
+==== 113 passed, 0 failed ====
