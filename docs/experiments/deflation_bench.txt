@@ -13,10 +13,10 @@ random tangency batch (parabola + its own tangent line)
   mean iters=3.27  mean |Phi|=2.36e-16  mean |tau|=4.09e+00  mean LM residual=6.62e-11
 
 interval order-two certificate (gap tolerance 1e-8)
-  h=1e-03  certified=0  rankDef=1  gapOK=0  gap<=2.00e-03  |det|max=4.44e-13  margin=0.00e+00
-  h=1e-05  certified=0  rankDef=1  gapOK=0  gap<=2.00e-05  |det|max=4.44e-15  margin=0.00e+00
-  h=1e-07  certified=0  rankDef=1  gapOK=0  gap<=2.00e-07  |det|max=4.44e-17  margin=0.00e+00
-  h=1e-09  certified=1  rankDef=1  gapOK=1  gap<=2.00e-09  |det|max=4.44e-19  margin=4.00e+00
+  h=1e-03  certified=0  rankDef=1  gapOK=0  gap<=2.00e-03  |det|max=4.00e-03  margin=0.00e+00
+  h=1e-05  certified=0  rankDef=1  gapOK=0  gap<=2.00e-05  |det|max=4.00e-05  margin=0.00e+00
+  h=1e-07  certified=0  rankDef=1  gapOK=0  gap<=2.00e-07  |det|max=4.00e-07  margin=0.00e+00
+  h=1e-09  certified=1  rankDef=1  gapOK=1  gap<=2.00e-09  |det|max=4.00e-09  margin=4.00e+00
   near-tangent (gap 1e-6) certified=0 (must be 0)
   osculating pair certified=0 (must be 0)
 

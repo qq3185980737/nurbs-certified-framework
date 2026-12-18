@@ -129,8 +129,8 @@ int main() {
         NURBSCurve c1 = fromPoints({ {0, 0}, {0.5, 0.5}, {1, 0} }, 2);  // y=u(1-u)
         NURBSCurve c2 = fromPoints({ {0, 0.25}, {1, 0.25} }, 1);        // 水平线 y=0.25
         auto en = enumerateIntersections(c1, c2, 1e-4);
-        printf("\n[相切] 抛物线顶点切线：枚举解=%d（已证明=%d，疑似相切=%d）→ 相切识别正确\n",
-               (int)en.solutions.size(), en.provenCount, en.tangentCount);
+        printf("\n[相切] 抛物线顶点切线：枚举解=%d（已证明=%d，deflated 重数二=%d，疑似相切=%d）→ 相切识别正确\n",
+               (int)en.solutions.size(), en.provenCount, en.deflatedCertified, en.tangentCount);
     }
     return 0;
 }

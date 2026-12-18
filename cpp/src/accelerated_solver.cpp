@@ -2,6 +2,7 @@
 // accelerated_solver.cpp — BVH 加速求解实现
 // ============================================================================
 #include "nurbs/accelerated_solver.hpp"
+#include "nurbs/deflation.hpp"
 #include <algorithm>
 #include <cmath>
 #include <optional>
@@ -779,7 +780,7 @@ bool detectOverlap(const NURBSCurve& c1, const NURBSCurve& c2, double tol) {
 }
 
 // ---------------- ④ 全局保证性求交：区间细分全局枚举 ----------------
-GlobalEnumerationResult enumerateIntersections(const NURBSCurve& c1, const NURBSCurve& c2, double leafTol, long long maxBoxes) {
+GlobalEnumerationResult enumerateIntersections(const NURBSCurve& c1, const NURBSCurve& c2, double leafTol, long long maxBoxes, bool deflateUndecided) {
     GlobalEnumerationResult res;
     const Interval uRoot(c1.uMin, c1.uMax), vRoot(c2.uMin, c2.uMax);
     std::vector<std::pair<Interval, Interval>> stack;
@@ -843,11 +844,77 @@ GlobalEnumerationResult enumerateIntersections(const NURBSCurve& c1, const NURBS
                             cond > 1e4 ? IntersectionKind::TANGENT : IntersectionKind::UNKNOWN });
         }
     }
+    // ---- deflated 相切接管 ----
+    // Krawczyk 在 det J = 0 处必然失败（秩亏），这类盒此前只能报"未决"。
+    // 这里用 Φ=(F1,F2,det J) 的零残差 Gauss–Newton 定位接触点，再由区间
+    // order-two 证书判重数并给包络半径；认证失败一律维持未决，
+    // 绝不把"看起来像相切"升级成证书。
+    std::vector<GlobalIntersection> deflated;
+    if (deflateUndecided) {
+        const double kGapGate = 1e-9;        // 盒中心已重合到 1e-9 以内：接触候选
+        const double kCondGate = 100.0;      // 或近奇异到 cond ≥ 100（相切带）
+        const double kClusterTol = 4.0 * leafTol;
+        const double kGapTol = 1e-8;         // 接触间隙容许值（‖F‖ 上界）
+        for (const auto& b : raw) {
+            if (b.proven) continue;
+            const double um = b.u, vm = b.v;
+            const auto p1 = evaluatePointAndDerivative(c1, um);
+            const auto p2 = evaluatePointAndDerivative(c2, vm);
+            const double j00 = p1.second.x, j01 = -p2.second.x;
+            const double j10 = p1.second.y, j11 = -p2.second.y;
+            const double det = j00 * j11 - j01 * j10;
+            const double nrm2 = j00 * j00 + j01 * j01 + j10 * j10 + j11 * j11;
+            if (nrm2 <= 0) continue;
+            const double cond = (std::abs(det) > 1e-300) ? nrm2 / std::abs(det) : 1e300;
+            const double gapC = std::max(std::fabs(p1.first.x - p2.first.x), std::fabs(p1.first.y - p2.first.y));
+            // 只有"盒中心已几乎落在对方曲线上"或"雅可比近奇异"的未决盒才是相切候选；
+            // 横截根的邻域分裂盒（cond ~ 1、gap ~ |J|·h）不进入 deflation，代价接近零。
+            if (gapC > kGapGate && cond < kCondGate) continue;
+            ++res.deflationAttempts;
+            const DeflationResult d = deflateContact(c1, c2, um, vm, 30);
+            // 收敛点必须落在参数域内；相切常发生在曲线端点，GN 有 1e-17 量级越界，
+            // 故留 1e-9 的域容差并把中心钳回域内再发证书。不要求"落在本盒内"——
+            // 相切带上的盒可能离接触点 1e-3 量级，而证书只针对接触点本身
+            // （盒归属另按 2*leafTol 严格判定）。
+            const double mU = 1e-9 * std::max(1.0, c1.uMax - c1.uMin);
+            const double mV = 1e-9 * std::max(1.0, c2.uMax - c2.uMin);
+            if (!d.converged || d.u < c1.uMin - mU || d.u > c1.uMax + mU ||
+                d.v < c2.uMin - mV || d.v > c2.uMax + mV) {
+                ++res.deflatedRefused; continue;
+            }
+            const double uC = std::min(std::max(d.u, c1.uMin), c1.uMax);
+            const double vC = std::min(std::max(d.v, c2.uMin), c2.uMax);
+            if (d.multiplicity != 2) { ++res.deflatedOsculating; continue; }
+            OrderTwoCertificate cert;
+            double h = 0.0;
+            for (const double cand : { 1e-7, 1e-8, 1e-9, 1e-10, 1e-11 }) {
+                cert = certifyOrderTwo(c1, c2, Interval(d.u - cand, d.u + cand),
+                                       Interval(d.v - cand, d.v + cand), kGapTol);
+                if (cert.certified) { h = cand; break; }
+            }
+            if (!cert.certified) { ++res.deflatedRefused; continue; }
+            // 一个真实接触会被多个叶盒命中，按参数聚类后只报一次
+            bool merged = false;
+            for (const auto& g : deflated)
+                if (std::fabs(g.u - uC) <= kClusterTol && std::fabs(g.v - vC) <= kClusterTol) { merged = true; break; }
+            if (merged) continue;
+            GlobalIntersection g{ uC, vC, Interval(uC - h, uC + h), Interval(vC - h, vC + h),
+                                  false, IntersectionKind::TANGENT };
+            g.deflated = true; g.certifiedOrderTwo = true; g.multiplicity = 2; g.certRadius = h;
+            deflated.push_back(g);
+        }
+        res.deflatedCertified = (int)deflated.size();
+    }
     // 命题 1(c) 的未决盒：终端叶盒里既未被区间排除（无解证明）、
     // 又未被 Krawczyk 接受的部分。统计单位是“盒”而非“解”，
     // 因此与已证根参数相邻的未决盒同样计入，不做静默合并。
     for (const auto& b : raw) {
         if (b.proven) continue;
+        // 已被 deflated 证书接管的盒不再算未决（它已由重数二证书判定）
+        bool nearDeflated = false;
+        for (const auto& g : deflated)
+            if (std::fabs(b.u - g.u) <= 2 * leafTol && std::fabs(b.v - g.v) <= 2 * leafTol) { nearDeflated = true; break; }
+        if (nearDeflated) { ++res.deflatedBoxes; continue; }
         ++res.undecidedCount;
         // 与已证盒相邻的未决盒属于该根的邻域分裂；只有“游离”盒才可能掩盖真实解。
         bool nearProved = false;
@@ -867,12 +934,21 @@ GlobalEnumerationResult enumerateIntersections(const NURBSCurve& c1, const NURBS
     });
     for (const auto& b : raw) {
         if (b.proven) { res.solutions.push_back(b); continue; }
+        // 已由 deflated 证书接管的盒不再作为“疑似相切解”重复报出
+        bool nearDeflated = false;
+        for (const auto& g : deflated)
+            if (std::fabs(b.u - g.u) <= 2 * leafTol && std::fabs(b.v - g.v) <= 2 * leafTol) { nearDeflated = true; break; }
+        if (nearDeflated) continue;
         bool dup = false;
         for (const auto& s : res.solutions)
             if (std::abs(b.u - s.u) <= leafTol && std::abs(b.v - s.v) <= leafTol) { dup = true; break; }
         if (!dup) res.solutions.push_back(b);
     }
-    for (const auto& s : res.solutions) { if (s.proven) res.provenCount++; else res.tangentCount++; }
+    for (const auto& g : deflated) res.solutions.push_back(g);
+    for (const auto& s : res.solutions) {
+        if (s.proven) res.provenCount++;
+        else if (!s.certifiedOrderTwo) res.tangentCount++;   // 已由 deflated 证书判定的不计入“疑似”
+    }
     // complete 的语义是“每个终端叶盒都被判定”，因此必须由 undecided 计数推出。
     res.complete = (res.undecidedCount == 0);
     return res;

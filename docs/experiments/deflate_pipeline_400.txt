@@ -1,0 +1,17 @@
+==== deflated order-two pass inside the enumeration pipeline ====
+
+    [a0] undecided boxes: with deflation 3681 -> 3681, without 4598
+    [a1] undecided boxes: with deflation 3212 -> 3212, without 4014
+    [a2] undecided boxes: with deflation 3763 -> 3763, without 4605
+
+  A. constructed order-two contacts, full pipeline
+  parabola - own tangent           100 pairs, certified   100 (100.0%), mean h 1.0e-09, max h 1.0e-09, boxes taken over  92652, decided w/o deflation 100
+  parabola - parabola              100 pairs, certified   100 (100.0%), mean h 1.0e-09, max h 1.0e-09, boxes taken over 125800, decided w/o deflation 100
+  rational arc - tangent line      100 pairs, certified   100 (100.0%), mean h 1.0e-08, max h 1.0e-08, boxes taken over  87624, decided w/o deflation 100
+  arc - arc external               100 pairs, certified   100 (100.0%), mean h 1.7e-09, max h 1.0e-08, boxes taken over   1056, decided w/o deflation 100
+  TOTAL                            400 pairs, certified   400 (100.0%)
+
+  B. no-contact guard: near-tangent pair (gap 1e-6) -> deflated certified 0
+     osculating pair (order >= 3) -> deflated certified 0, osculating reports 531
+
+==== 104 passed, 0 failed ====

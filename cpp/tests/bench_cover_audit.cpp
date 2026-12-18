@@ -115,10 +115,13 @@ int main(int argc, char** argv) {
 
     std::printf("==== coverage audit: heuristic roots vs certified enumeration ====\n");
     std::printf("per type = %d, leafTol = %.1e\n\n", perType, leafTol);
-    std::printf("%-22s %6s %6s %6s %8s %8s %8s %10s %6s %7s %7s\n",
+    std::printf("%-22s %6s %6s %6s %8s %8s %8s %10s %6s %7s %7s %6s %6s\n",
                 "type", "pairs", "roots", "tang", "proven", "undecid", "free", "evalBoxes", "compl", "miss", "time_s", "dup", "unhit");
+    std::printf("%-22s %6s %6s %6s %6s %6s\n",
+                "  + deflation", "att", "cert", "boxes", "oscul", "refus");
 
     long long gPairs = 0, gRoots = 0, gTang = 0, gProven = 0, gUndec = 0, gFree = 0, gBoxes = 0, gComplete = 0, gMiss = 0;
+    long long gAtt = 0, gCert = 0, gDeflBox = 0, gOsc = 0, gRef = 0, gPairsWithDefl = 0;
     long long clsTotal = 0, clsDup = 0, clsTangential = 0, clsEnd = 0, clsOther = 0, clsBoxesHit = 0, clsUnhitProven = 0;
     double gTime = 0;
 
@@ -130,6 +133,7 @@ int main(int argc, char** argv) {
 
     for (int t = 0; t < NUM_TYPES; ++t) {
         long long roots = 0, tang = 0, proven = 0, undec = 0, freeb = 0, boxes = 0, complete = 0, miss = 0;
+        long long att = 0, cert = 0, deflBox = 0, osc = 0, ref = 0, pairsWithDefl = 0;
         const auto t0 = std::chrono::steady_clock::now();
         long long typeDup = 0, typeUnhit = 0;
         for (int i = 0; i < perType; ++i) {
@@ -159,6 +163,9 @@ int main(int argc, char** argv) {
             freeb += en.undecidedFreeCount;
             boxes += en.evaluatedBoxes;
             if (en.complete) ++complete;
+            att += en.deflationAttempts; cert += en.deflatedCertified;
+            deflBox += en.deflatedBoxes; osc += en.deflatedOsculating; ref += en.deflatedRefused;
+            if (en.deflatedCertified > 0) ++pairsWithDefl;
 
             // 反查：每个启发式根（含切触档）必须落在某个已证盒或未决盒内
             for (const auto* vec : { &H, &T }) {
@@ -226,12 +233,17 @@ int main(int argc, char** argv) {
 
         std::printf("%-22s %6d %6lld %6lld %8lld %8lld %8lld %10lld %6lld %7lld %7.2f %6lld %6lld\n",
                     TNAME[t], perType, roots, tang, proven, undec, freeb, boxes, complete, miss, sec, typeDup, typeUnhit);
+        std::printf("%-22s %6lld %6lld %6lld %6lld %6lld   (%lld pairs with a deflated certificate)\n",
+                    "  + deflation", att, cert, deflBox, osc, ref, pairsWithDefl);
         gPairs += perType; gRoots += roots; gTang += tang; gProven += proven; gUndec += undec;
         gFree += freeb; gBoxes += boxes; gComplete += complete; gMiss += miss; gTime += sec;
+        gAtt += att; gCert += cert; gDeflBox += deflBox; gOsc += osc; gRef += ref; gPairsWithDefl += pairsWithDefl;
     }
 
     std::printf("\n%-22s %6lld %6lld %6lld %8lld %8lld %8lld %10lld %6lld %7lld %7.2f\n",
                 "TOTAL", gPairs, gRoots, gTang, gProven, gUndec, gFree, gBoxes, gComplete, gMiss, gTime);
+    std::printf("%-22s %6lld %6lld %6lld %6lld %6lld   (%lld pairs with a deflated certificate)\n",
+                "  + deflation", gAtt, gCert, gDeflBox, gOsc, gRef, gPairsWithDefl);
     std::printf("\nroots = detections with d < 1e-8 (INTERSECTION); proven = Krawczyk-accepted boxes;\n");
     std::printf("tang  = detections with 1e-8 <= d < 1e-7 (TANGENT band);\n");
     std::printf("undecid = terminal boxes neither rejected nor accepted (Prop. 1(c));\n");

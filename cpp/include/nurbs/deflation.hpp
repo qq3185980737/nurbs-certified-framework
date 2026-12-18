@@ -218,8 +218,12 @@ inline OrderTwoCertificate certifyOrderTwo(const NURBSCurve& c1, const NURBSCurv
     out.gapUpper = std::max(std::abs(F1.lo), std::abs(F1.hi));
     out.gapUpper = std::max(out.gapUpper, std::max(std::abs(F2.lo), std::abs(F2.hi)));
 
-    const Interval J00 = env(a.d1.x, L2a * hu), J01 = env(-b.d1.x, L2b * hv);
-    const Interval J10 = env(a.d1.y, L2a * hu), J11 = env(-b.d1.y, L2b * hv);
+    // 雅可比元素是曲线的一阶导，包络必须用一阶导的 Lipschitz 常数 L1；
+    // 二阶导 c'' 的包络才用 L2（L2 是 c'' 的 Lipschitz 常数，即三阶导量级）。
+    // 早期版本在此误用 L2：对二次曲线 L2≈0，det 区间宽度被低估若干数量级，
+    // 接触点附近会把 0 排除在区间外，从而错误地拒绝合法证书。
+    const Interval J00 = env(a.d1.x, L1a * hu), J01 = env(-b.d1.x, L1b * hv);
+    const Interval J10 = env(a.d1.y, L1a * hu), J11 = env(-b.d1.y, L1b * hv);
     const Interval det = isub(imul(J00, J11), imul(J01, J10));
     out.rankDeficient = det.contains(0.0);
     out.detAbsMax = std::max(std::abs(det.lo), std::abs(det.hi));

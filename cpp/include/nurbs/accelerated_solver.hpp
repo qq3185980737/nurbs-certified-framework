@@ -144,6 +144,12 @@ struct GlobalIntersection {
     Interval ub, vb;      // 证明盒（参数域）
     bool proven;          // 是否已被 Krawczyk 证明存在唯一
     IntersectionKind kind;// 分类（横截已证明 / 疑似相切退化）
+    // deflation 接管：Krawczyk 在重根处必然失败（det J = 0），
+    // 该根由行列式增广系统定位，并由区间 order-two 证书给出重数与包络半径。
+    bool deflated = false;          // 是否由 deflated 相切求解给出
+    bool certifiedOrderTwo = false; // 区间三项断言是否通过
+    int multiplicity = 0;           // 2 = 恰二；3 = ≥3（osculating，拒绝认证）
+    double certRadius = 0.0;        // 认证包络半径 h（参数单位）
 };
 struct GlobalEnumerationResult {
     std::vector<GlobalIntersection> solutions;
@@ -157,6 +163,15 @@ struct GlobalEnumerationResult {
     // 只有游离盒才可能掩盖一个真实解；与已证根相邻的未决盒属于该根的邻域分裂。
     int undecidedFreeCount = 0;
     int evaluatedBoxes = 0;    // 细分评估的盒总数
+    // ---- deflated 相切接管（重数恰二）----
+    // 未决盒里满足"盒内可能出现 order-two 接触"的，用 Φ=(F1,F2,det J) 的零残差
+    // Gauss–Newton 定位，再用区间 order-two 证书判重数并给包络半径。
+    // 认证成功 ⇒ 该根从"未决"变为"已判定（重数二 + 包络）"，盒计入 deflatedBoxes。
+    int deflationAttempts = 0;   // 实际发起 deflation 的未决盒数
+    int deflatedCertified = 0;   // 认证为 order-two 接触的根数（按参数聚类后）
+    int deflatedBoxes = 0;       // 归属这些认证根的未决盒数
+    int deflatedOsculating = 0;  // 定位到接触但重数 ≥3，拒绝认证的根数
+    int deflatedRefused = 0;     // 定位失败（无精确接触/收敛到盒外）的尝试数
     // 盒数预算：终止时仍未细分的栈内容单独报出，绝不静默丢弃。
     bool budgetExceeded = false;
     long long pendingBoxes = 0;
@@ -166,9 +181,11 @@ struct GlobalEnumerationResult {
 };
 // 从全参数域根盒出发，区间细分全局枚举两 NURBS 曲线交点：
 //   凸包严格区间做排除测试剪枝（不漏解），叶盒用 Krawczyk 证明存在唯一（无漏 + 唯一），
-//   相切/退化（证明失败）按条件数分类保留。结果决定性与启发式不同，可直接作为真值上界。
+//   相切/退化（证明失败）按条件数分类保留；可选地由 deflated 相切求解接管
+//   （deflateUndecided=true 时对近奇异的未决盒尝试 order-two 认证）。
 GlobalEnumerationResult enumerateIntersections(const NURBSCurve& c1, const NURBSCurve& c2,
-                                               double leafTol = 1e-4, long long maxBoxes = 0);
+                                               double leafTol = 1e-4, long long maxBoxes = 0,
+                                               bool deflateUndecided = true);
 
 // ---- ⑤ 退化/奇异曲线处理（结合 Monterde NURBS 奇异点结构定理、CASC2023 尖点分析）----
 // 退化检测：控制点全重合→POINT（退化点）；控制点共线→COLLINEAR（退化到线段）；
