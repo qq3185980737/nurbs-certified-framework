@@ -70,6 +70,28 @@ build/bench_cs.exe              # certified curve–surface intersection
 build/bench_true_selfintersect_r4.exe  # genuine self-intersecting patches
 ```
 
+### Reproducing the manuscript's tables
+
+Every benchmark cited in the manuscript is a CMake target, so no target has to be compiled by hand:
+
+```sh
+cmake -S cpp -B cpp/build -DCMAKE_BUILD_TYPE=Release
+cmake --build cpp/build --target bench_deflation bench_deflate_regress bench_cover_audit \
+                                 bench_locus_squarefree bench_ssi bench_enumerate bench_accel
+```
+
+| Target | Manuscript | Runtime |
+|---|---|---|
+| `bench_deflate_regress` | §3.5.1, §7 (deflation): 400 pairs, 113 assertions, order-two certificates and the order-≥3 classification | ≈4 min |
+| `bench_deflation` | §3.5.1 fixtures: six hand-built contacts + 200 random + 200 by type, 26 assertions | ≈10 s |
+| `bench_cover_audit` | Table 1: 9,000 pairs, certified / duplicate / false-positive / undecided counts and the six certified boxes reached by no detection | ≈4 min |
+| `bench_locus_squarefree` | §7.7: square-free reduction of the repeated-factor locus | ≈5 s |
+| `bench_ssi` | Table 7: cover-box counts per SSI fixture | <1 min |
+| `bench_enumerate`, `bench_accel` | §7.2–§7.6: enumeration and ablation figures | <1 min |
+
+The logged outputs behind the manuscript's numbers are in `docs/experiments/`.
+
+
 Python `ctypes` bindings to the C API are under `cpp/python`. WASM frontend test: `node cpp/wasm/wasm_test.mjs`.
 
 ## Directory layout

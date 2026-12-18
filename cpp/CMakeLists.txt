@@ -11,6 +11,7 @@ add_library(nurbs STATIC
   src/unified_solver.cpp
   src/nurbs_c_api.cpp
   src/accelerated_solver.cpp
+  src/locus_squarefree.cpp
 )
 target_include_directories(nurbs PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 
@@ -290,6 +291,10 @@ set(NURBS_EXTRA_BENCHES
   bench_cert_export_nurbs
   bench_cert_export_types
   bench_cert_batch
+  bench_deflation
+  bench_deflate_regress
+  bench_cover_audit
+  bench_locus_squarefree
 )
 foreach(b ${NURBS_EXTRA_BENCHES})
   if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tests/${b}.cpp)
