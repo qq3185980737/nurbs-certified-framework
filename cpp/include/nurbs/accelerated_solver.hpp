@@ -149,8 +149,17 @@ struct GlobalEnumerationResult {
     std::vector<GlobalIntersection> solutions;
     int provenCount = 0;       // 已被 Krawczyk 证明存在唯一的横截解数
     int tangentCount = 0;      // 疑似相切/退化（Krawczyk 失败且近奇异）解数
+    // 命题 1(c) 的“未决盒”计数：叶盒已到最小宽度，却既未被区间排除、
+    // 又未被 Krawczyk 接受。它是覆盖结论 Σ⊆∪{未排除盒} 的真正边界，
+    // 必须逐例报出，否则“枚举无遗漏”只是断言而非证据。
+    int undecidedCount = 0;
+    // 其中“游离未决盒”：与任何已证盒都不相邻（横向 >2·leafTol）的未决盒。
+    // 只有游离盒才可能掩盖一个真实解；与已证根相邻的未决盒属于该根的邻域分裂。
+    int undecidedFreeCount = 0;
     int evaluatedBoxes = 0;    // 细分评估的盒总数
-    bool complete = false;     // 全参数域已覆盖
+    // 只有全部叶盒都被判定（接受或排除）时才为 true；
+    // 存在 undecidedCount > 0 时必须为 false（不再无条件置真）。
+    bool complete = false;
 };
 // 从全参数域根盒出发，区间细分全局枚举两 NURBS 曲线交点：
 //   凸包严格区间做排除测试剪枝（不漏解），叶盒用 Krawczyk 证明存在唯一（无漏 + 唯一），
@@ -164,6 +173,19 @@ GlobalEnumerationResult enumerateIntersections(const NURBSCurve& c1, const NURBS
 // 这些退化情形使常规 Krawczyk（Jacobian 奇异）失效或求解器漏解/噪声解，
 // 需专门处理（退化点→点包含证明；共线→降维；RATIONAL→Box 收缩定位）。
 enum class CurveDegeneracy { NONE, POINT, COLLINEAR, RATIONAL };
+
+// 退化判定阈值（可扰动，对应论文表 6 的敏感性扫描）。
+//   POINT     : 控制点包围盒边长小于此值 → 点退化
+//   COLLINEAR : 控制点到基线的距离上限
+//   WEIGHT    : 最小权重小于此值 → 有理投影退化
+struct DegeneracyThresholds {
+    double POINT = 1e-12;
+    double COLLINEAR = 1e-9;
+    double WEIGHT = 1e-6;
+};
+DegeneracyThresholds degeneracyThresholds();
+void setDegeneracyThresholds(double point, double collinear, double weight);
+
 CurveDegeneracy detectDegeneracy(const NURBSCurve& c, Point2* outPoint = nullptr, double* outWmin = nullptr);
 // 退化点 P × 曲线：点包含证明（广义 Moore-Penrose Krawczyk，超定 R→R²，A=G⁻¹Jᵀ）。
 // 证明存在唯一 v∈vb 使 c(v)=P（区间含 0 + 残差验证，防超定不相容误证）。

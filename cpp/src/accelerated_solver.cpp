@@ -771,8 +771,25 @@ GlobalEnumerationResult enumerateIntersections(const NURBSCurve& c1, const NURBS
                             cond > 1e4 ? IntersectionKind::TANGENT : IntersectionKind::UNKNOWN });
         }
     }
+    // 命题 1(c) 的未决盒：终端叶盒里既未被区间排除（无解证明）、
+    // 又未被 Krawczyk 接受的部分。统计单位是“盒”而非“解”，
+    // 因此与已证根参数相邻的未决盒同样计入，不做静默合并。
+    for (const auto& b : raw) {
+        if (b.proven) continue;
+        ++res.undecidedCount;
+        // 与已证盒相邻的未决盒属于该根的邻域分裂；只有“游离”盒才可能掩盖真实解。
+        bool nearProved = false;
+        for (const auto& p : raw) {
+            if (!p.proven) continue;
+            if (std::fabs(b.u - p.u) <= 2 * leafTol && std::fabs(b.v - p.v) <= 2 * leafTol) {
+                nearProved = true; break;
+            }
+        }
+        if (!nearProved) ++res.undecidedFreeCount;
+    }
     // 排序并按参数距离去重：已证明盒（Krawczyk 唯一）不相交即不同解，保留；
-    // 未证明（疑似相切/退化）的相邻盒若与已保留解过近，视为同一退化解的邻域分裂，丢弃。
+    // 未证明（疑似相切/退化）的相邻盒若与已保留解过近，视为同一退化解的邻域分裂，
+    // 不重复报为解，但已在上面计入 undecidedCount，不会被当作“已判定”。
     std::sort(raw.begin(), raw.end(), [](const GlobalIntersection& a, const GlobalIntersection& b) {
         return a.u < b.u;
     });
@@ -784,12 +801,23 @@ GlobalEnumerationResult enumerateIntersections(const NURBSCurve& c1, const NURBS
         if (!dup) res.solutions.push_back(b);
     }
     for (const auto& s : res.solutions) { if (s.proven) res.provenCount++; else res.tangentCount++; }
-    res.complete = true;
+    // complete 的语义是“每个终端叶盒都被判定”，因此必须由 undecided 计数推出。
+    res.complete = (res.undecidedCount == 0);
     return res;
 }
 
 // ---- ⑤ 退化/奇异曲线处理 ----
+namespace {
+DegeneracyThresholds gDegen;
+}
+DegeneracyThresholds degeneracyThresholds() { return gDegen; }
+void setDegeneracyThresholds(double point, double collinear, double weight) {
+    if (point > 0) gDegen.POINT = point;
+    if (collinear > 0) gDegen.COLLINEAR = collinear;
+    if (weight > 0) gDegen.WEIGHT = weight;
+}
 CurveDegeneracy detectDegeneracy(const NURBSCurve& c, Point2* outPoint, double* outWmin) {
+    const DegeneracyThresholds th = degeneracyThresholds();
     double minx = 1e300, maxx = -1e300, miny = 1e300, maxy = -1e300, wmin = 1e300;
     for (const auto& p : c.controlPoints) {
         wmin = std::min(wmin, p.w);
@@ -797,7 +825,7 @@ CurveDegeneracy detectDegeneracy(const NURBSCurve& c, Point2* outPoint, double* 
         miny = std::min(miny, p.y); maxy = std::max(maxy, p.y);
     }
     if (outWmin) *outWmin = wmin;
-    if ((maxx - minx) < 1e-12 && (maxy - miny) < 1e-12) {
+    if ((maxx - minx) < th.POINT && (maxy - miny) < th.POINT) {
         if (outPoint) *outPoint = Point2{ 0.5 * (minx + maxx), 0.5 * (miny + maxy) };
         return CurveDegeneracy::POINT;
     }
@@ -812,11 +840,11 @@ CurveDegeneracy detectDegeneracy(const NURBSCurve& c, Point2* outPoint, double* 
             const double nx = -dy0 / len0, ny = dx0 / len0;
             bool collinear = true;
             for (const auto& p : c.controlPoints)
-                if (std::abs(nx * (p.x - c.controlPoints[0].x) + ny * (p.y - c.controlPoints[0].y)) > 1e-9) { collinear = false; break; }
+                if (std::abs(nx * (p.x - c.controlPoints[0].x) + ny * (p.y - c.controlPoints[0].y)) > th.COLLINEAR) { collinear = false; break; }
             if (collinear) return CurveDegeneracy::COLLINEAR;
         }
     }
-    if (wmin < 1e-6) return CurveDegeneracy::RATIONAL;
+    if (wmin < th.WEIGHT) return CurveDegeneracy::RATIONAL;
     return CurveDegeneracy::NONE;
 }
 
@@ -922,3 +950,4 @@ bool provePointOnCurve(const NURBSCurve& c, Point2 p, Interval& vb) {
 }
 
 } // namespace nurbs
+

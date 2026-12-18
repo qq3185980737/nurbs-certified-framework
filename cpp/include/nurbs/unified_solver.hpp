@@ -85,6 +85,25 @@ SolveResult levenbergMarquardt(const NURBSCurve& curve1, const NURBSCurve& curve
 std::vector<SolveResult> unifiedSolve(const NURBSCurve& curve1, const NURBSCurve& curve2,
                                       const SolverOptions& options = {});
 
+// ---------- 最近点 / 最短距离 ----------
+// 结果语义：参数对 (u,v)、点对、欧氏距离。converged=false 表示没有找到驻点。
+struct ClosestPointResult {
+    double u = 0, v = 0;
+    Point2 point1{}, point2{};
+    double distance = std::numeric_limits<double>::infinity();
+    bool converged = false;
+    int seedsTried = 0;
+    int localMinima = 0;   // 收敛到互不相同的驻点个数
+};
+
+// 最近点专用求解器（对应论文的 closest-point 分支）。
+// 5x5 固定网格种子在距离函数有多个驻点时会落进错误盆地，从而报出次优的
+// "最短距离"；本函数改为 N×N 粗筛（默认 31）取距离最小的 K 个互异种子
+// （默认 8）分别跑 LM，再对每个候选做局部模式搜索，最后取全局部驻点中
+// 距离最小者。返回的最小值经稠密采样交叉核对（bench_closest）。
+ClosestPointResult closestPoint(const NURBSCurve& curve1, const NURBSCurve& curve2,
+                                const SolverOptions& options = {});
+
 SolveResult globalOptimization(const NURBSCurve& curve1, const NURBSCurve& curve2,
                                const SolverOptions& options);
 

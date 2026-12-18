@@ -558,4 +558,90 @@ std::vector<Root> findAllIntersections(const NURBSCurve& curve1, const NURBSCurv
     return out;
 }
 
+// ============================================================================
+// 最近点 / 最短距离：稠密种子筛选 + LM + 局部模式搜索
+// ============================================================================
+namespace {
+
+double pointDistance(const NURBSCurve& c1, const NURBSCurve& c2, double u, double v) {
+    const Point2 p = evaluatePoint(c1, u), q = evaluatePoint(c2, v);
+    return std::hypot(p.x - q.x, p.y - q.y);
+}
+
+// 确定性模式搜索（四邻域 + 步长减半），把驻点细化到机器精度
+void patternRefine(const NURBSCurve& c1, const NURBSCurve& c2, double& u, double& v, double h,
+                   double uLo, double uHi, double vLo, double vHi) {
+    double best = pointDistance(c1, c2, u, v);
+    for (double step = h; step > 1e-15; step *= 0.5) {
+        bool moved = true;
+        while (moved) {
+            moved = false;
+            const double tx[4] = { u - step, u + step, u, u };
+            const double ty[4] = { v, v, v - step, v + step };
+            for (int k = 0; k < 4; ++k) {
+                const double cu = std::min(std::max(tx[k], uLo), uHi);
+                const double cv = std::min(std::max(ty[k], vLo), vHi);
+                const double d = pointDistance(c1, c2, cu, cv);
+                if (d < best - 1e-18) { best = d; u = cu; v = cv; moved = true; }
+            }
+        }
+    }
+}
+
+} // namespace
+
+ClosestPointResult closestPoint(const NURBSCurve& curve1, const NURBSCurve& curve2,
+                                const SolverOptions& options) {
+    const int N = 31;            // 粗筛网格
+    const int K = 8;             // 送入 LM 的互异种子数
+    const double uLo = curve1.uMin, uHi = curve1.uMax;
+    const double vLo = curve2.uMin, vHi = curve2.uMax;
+
+    struct Seed { double d, u, v; };
+    std::vector<Seed> grid;
+    grid.reserve((size_t)N * N);
+    for (int i = 0; i < N; ++i) {
+        const double u = uLo + (uHi - uLo) * i / (N - 1.0);
+        for (int j = 0; j < N; ++j) {
+            const double v = vLo + (vHi - vLo) * j / (N - 1.0);
+            Seed s; s.d = pointDistance(curve1, curve2, u, v); s.u = u; s.v = v;
+            grid.push_back(s);
+        }
+    }
+    std::sort(grid.begin(), grid.end(), [](const Seed& a, const Seed& b) { return a.d < b.d; });
+
+    std::vector<std::pair<double, double>> seeds;
+    for (const auto& s : grid) {
+        bool dup = false;
+        for (const auto& t : seeds)
+            if (std::fabs(t.first - s.u) < 2.0 / N && std::fabs(t.second - s.v) < 2.0 / N) { dup = true; break; }
+        if (!dup) seeds.push_back(std::make_pair(s.u, s.v));
+        if ((int)seeds.size() >= K) break;
+    }
+
+    ClosestPointResult best;
+    std::vector<std::pair<double, double>> minima;
+    for (const auto& s : seeds) {
+        SolveResult r = levenbergMarquardt(curve1, curve2, s.first, s.second, options);
+        double u = r.u, v = r.v;
+        patternRefine(curve1, curve2, u, v, 2.0 / N, uLo, uHi, vLo, vHi);
+        const double d = pointDistance(curve1, curve2, u, v);
+        best.seedsTried = (int)seeds.size();
+
+        bool known = false;
+        for (const auto& m : minima)
+            if (std::fabs(m.first - u) < 1e-6 && std::fabs(m.second - v) < 1e-6) { known = true; break; }
+        if (!known) { minima.push_back(std::make_pair(u, v)); ++best.localMinima; }
+
+        if (d < best.distance) {
+            best.distance = d; best.u = u; best.v = v;
+            best.point1 = evaluatePoint(curve1, u);
+            best.point2 = evaluatePoint(curve2, v);
+            best.converged = std::isfinite(d);
+        }
+    }
+    return best;
+}
+
 } // namespace nurbs
+
