@@ -54,8 +54,24 @@ int main() {
     double r2 = 0; BiPoly hg;
     bool ok2 = squareFreePart(h, hg, &r2);
     printf("==== 第二例：f=(s^2+t^2-0.25)^2（重根圆）====\n");
-    printf("  约化 %s，整除残差 %.2e，g(0.5,0)=%.3f（应为 0.25）\n",
-           ok2 ? "成功" : "失败", r2, hg.eval(0.5, 0.0));
+    printf("  伪余式序列: %s，整除残差 %.2e\n", ok2 ? "成功" : "失败", r2);
+    if (!ok2) {
+        double r3 = 0; BiPoly hls;
+        bool ok3 = squareFactorLS(h, hls, &r3);
+        printf("  最小二乘恢复: %s，验证网格残差 %.2e，degS=%d degT=%d\n",
+               ok3 ? "成功" : "失败", r3, hls.degS(), hls.degT());
+        if (ok3) {
+            printf("    q 系数: ");
+            for (size_t i = 0; i < hls.a.size(); ++i)
+                for (size_t j = 0; j < hls.a[i].size(); ++j)
+                    if (std::fabs(hls.a[i][j]) > 1e-12) printf("a[%zu][%zu]=%.4f ", i, j, hls.a[i][j]);
+            printf("\n    q(0,0)=%.4f（应 -0.25 或 +0.25）  q(0.5,0.5)=%.4f（应 0.25）\n",
+                   hls.eval(0.0, 0.0), hls.eval(0.5, 0.5));
+            hg = hls; ok2 = true; r2 = r3;
+        }
+    }
+    printf("  约化结果 g(0.5,0)=%.3f（应为 0，圆过该点）  g(0.5,0.5)=%.3f（应为 0.25）\n",
+           hg.eval(0.5, 0.0), hg.eval(0.5, 0.5));
     LocusReport rh = traceLocus(h, 0, 1, 0, 1, 1e-3);
     LocusReport rhg = traceLocus(hg, 0, 1, 0, 1, 1e-3);
     printf("  tol=1e-3: 原始保留盒=%lld 链=%d 最大链=%lld；约化后保留盒=%lld 链=%d 最大链=%lld\n",

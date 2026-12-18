@@ -353,12 +353,173 @@ bool squareFreePart(const BiPoly& f, BiPoly& g, double* residual) {
     }
     g = h2;
     double scale = std::max(1.0, f.maxAbs());
-    if (residual) *residual = std::max(r1, r2) / scale;
-    return std::max(r1, r2) / scale < 1e-9;
+    const double relRes = std::max(r1, r2) / scale;
+    if (relRes < 1e-9) {
+        if (residual) *residual = relRes;
+        return true;
+    }
+    // 高次重因子下伪余式数值退化：回退到最小二乘平方根恢复（仅覆盖重数恰为 2 的情形）
+    BiPoly qls;
+    double rls = 0.0;
+    if (squareFactorLS(f, qls, &rls) && rls < 1e-9) {
+        g = qls;
+        if (residual) *residual = rls;
+        return true;
+    }
+    if (residual) *residual = relRes;
+    return false;
 }
 
-LocusCount countAdaptive(const BiPoly& g, double s0, double s1, double t0, double t1, double tol) {
-    LocusCount c;
+namespace {
+// 小规模稠密线性方程组（列主元高斯消元）
+void solveSmall(std::vector<std::vector<double>> A, std::vector<double> b, std::vector<double>& x) {
+    const int n = (int)b.size();
+    for (int i = 0; i < n; ++i) {
+        int p = i; double best = std::fabs(A[i][i]);
+        for (int r = i + 1; r < n; ++r) if (std::fabs(A[r][i]) > best) { best = std::fabs(A[r][i]); p = r; }
+        if (best < 1e-300) { x.assign(n, 0.0); return; }
+        if (p != i) { std::swap(A[p], A[i]); std::swap(b[p], b[i]); }
+        for (int r = i + 1; r < n; ++r) {
+            const double f = A[r][i] / A[i][i];
+            if (f == 0.0) continue;
+            for (int c = i; c < n; ++c) A[r][c] -= f * A[i][c];
+            b[r] -= f * b[i];
+        }
+    }
+    x.assign(n, 0.0);
+    for (int i = n - 1; i >= 0; --i) {
+        double s = b[i];
+        for (int c = i + 1; c < n; ++c) s -= A[i][c] * x[c];
+        x[i] = s / A[i][i];
+    }
+}
+
+// 给定一个因子，最小二乘拟合另一个因子：f ≈ Σ_{i≤k,j≤l} c_ij · (s^i t^j · fixed)
+void fitFactor(const BiPoly& f, const BiPoly& fixed, int k, int l, BiPoly& out,
+               const std::vector<std::pair<double,double>>& S) {
+    const int n = (k + 1) * (l + 1);
+    std::vector<std::vector<double>> A(n, std::vector<double>(n, 0.0));
+    std::vector<double> b(n, 0.0), phi(n, 0.0);
+    for (const auto& pt : S) {
+        const double s = pt.first, t = pt.second, fv = fixed.eval(s, t);
+        int idx = 0;
+        for (int i = 0; i <= k; ++i)
+            for (int j = 0; j <= l; ++j) phi[idx++] = std::pow(s, i) * std::pow(t, j) * fv;
+        const double fval = f.eval(s, t);
+        for (int r = 0; r < n; ++r) {
+            b[r] += phi[r] * fval;
+            for (int c = r; c < n; ++c) A[r][c] += phi[r] * phi[c];
+        }
+    }
+    for (int r = 0; r < n; ++r) for (int c = 0; c < r; ++c) A[r][c] = A[c][r];
+    std::vector<double> x;
+    solveSmall(A, b, x);
+    out.a.assign(k + 1, std::vector<double>(l + 1, 0.0));
+    int idx = 0;
+    for (int i = 0; i <= k; ++i) for (int j = 0; j <= l; ++j) out.a[i][j] = x[idx++];
+}
+
+double maxRelDiff(const BiPoly& A, const BiPoly& B) {
+    double m = 0.0;
+    const int iMax = std::max((int)A.a.size(), (int)B.a.size());
+    for (int i = 0; i < iMax; ++i) {
+        const int jMax = std::max(i < (int)A.a.size() ? (int)A.a[i].size() : 0,
+                                   i < (int)B.a.size() ? (int)B.a[i].size() : 0);
+        for (int j = 0; j < jMax; ++j) {
+            const double va = (i < (int)A.a.size() && j < (int)A.a[i].size()) ? A.a[i][j] : 0.0;
+            const double vb = (i < (int)B.a.size() && j < (int)B.a[i].size()) ? B.a[i][j] : 0.0;
+            m = std::max(m, std::fabs(va - vb));
+        }
+    }
+    const double sc = std::max(1e-300, std::max(A.maxAbs(), B.maxAbs()));
+    return m / sc;
+}
+} // namespace
+
+bool squareFactorLS(const BiPoly& f, BiPoly& q, double* residual) {
+    const int df = f.degS(), dft = f.degT();
+    if (df < 2) { if (residual) *residual = -1; return false; }
+
+    // 拟合样本与独立验证网格（不同点，避免用拟合样本自证）
+    std::vector<std::pair<double,double>> S, V;
+    uint32_t sd = 987654321u;
+    auto next = [&]() { sd = sd * 1664525u + 1013904223u; return (sd >> 8) / 16777216.0; };
+    for (int i = 0; i < 360; ++i) S.push_back({ 0.04 + 0.92 * next(), 0.04 + 0.92 * next() });
+    const int NV = 23;
+    for (int i = 0; i < NV; ++i)
+        for (int j = 0; j < NV; ++j)
+            V.push_back({ (i + 0.5 + 0.31 * next()) / NV, (j + 0.5 + 0.31 * next()) / NV });
+
+    const double fscale = std::max(1.0, f.maxAbs());
+    double bestRes = 1e300;
+    BiPoly bestQ;
+
+    for (int k = 1; 2 * k <= df; ++k) {
+        for (int l = 0; 2 * l <= dft; ++l) {
+            // 完全平方时 f 的偶次系数是 q 系数的平方；符号不确定，枚举 ±（至多 2^6 组）
+            std::vector<std::pair<int,int>> pos;
+            for (int i = 0; i <= k; ++i)
+                for (int j = 0; j <= l; ++j)
+                    if (f.a[2 * i][2 * j] > 0.0) pos.push_back({ i, j });
+            if (pos.empty()) continue;
+            if (pos.size() > 6) pos.resize(6);
+            const int nPos = (int)pos.size();
+            const int n = (k + 1) * (l + 1);
+
+            double bestLocal = 1e300;
+            BiPoly bestLocalQ;
+            for (int mask = 0; mask < (1 << nPos); ++mask) {
+                BiPoly Q;
+                Q.a.assign(k + 1, std::vector<double>(l + 1, 0.0));
+                for (int b = 0; b < nPos; ++b) {
+                    const auto ij = pos[b];
+                    const double mag = std::sqrt(f.a[2 * ij.first][2 * ij.second]);
+                    Q.a[ij.first][ij.second] = ((mask >> b) & 1) ? -mag : mag;
+                }
+                // Gauss–Newton：r = q(s,t)^2 − f(s,t)，J_ij = 2·q·s^i t^j
+                for (int it = 0; it < 60; ++it) {
+                    std::vector<std::vector<double>> A(n, std::vector<double>(n, 0.0));
+                    std::vector<double> b(n, 0.0), phi(n, 0.0);
+                    for (const auto& pt : S) {
+                        const double s = pt.first, t = pt.second;
+                        const double qv = Q.eval(s, t), r = qv * qv - f.eval(s, t);
+                        int idx = 0;
+                        for (int i = 0; i <= k; ++i)
+                            for (int j = 0; j <= l; ++j) phi[idx++] = 2.0 * qv * std::pow(s, i) * std::pow(t, j);
+                        for (int rr = 0; rr < n; ++rr) {
+                            b[rr] -= phi[rr] * r;
+                            for (int cc = rr; cc < n; ++cc) A[rr][cc] += phi[rr] * phi[cc];
+                        }
+                    }
+                    for (int rr = 0; rr < n; ++rr) for (int cc = 0; cc < rr; ++cc) A[rr][cc] = A[cc][rr];
+                    std::vector<double> d;
+                    solveSmall(A, b, d);
+                    double step = 0.0;
+                    int idx = 0;
+                    for (int i = 0; i <= k; ++i)
+                        for (int j = 0; j <= l; ++j) { Q.a[i][j] += d[idx]; step = std::max(step, std::fabs(d[idx])); ++idx; }
+                    if (step < 1e-15) break;
+                }
+                double err = 0.0;
+                for (const auto& pt : V) {
+                    const double qv = Q.eval(pt.first, pt.second);
+                    err = std::max(err, std::fabs(qv * qv - f.eval(pt.first, pt.second)));
+                }
+                const double rr = err / fscale;
+                if (rr < bestLocal) { bestLocal = rr; bestLocalQ = Q; }
+            }
+            if (bestLocal > 1e-9) continue;
+            if (bestLocal < bestRes) { bestRes = bestLocal; bestQ = bestLocalQ; }
+        }
+    }
+    if (bestRes > 1e-9) { if (residual) *residual = bestRes; return false; }
+    normalizeBi(bestQ);
+    q = bestQ;
+    if (residual) *residual = bestRes;
+    return true;
+}
+
+LocusCount countAdaptive(const BiPoly& g, double s0, double s1, double t0, double t1, double tol) {    LocusCount c;
     struct Box { double s0, s1, t0, t1; };
     std::vector<Box> stack{ { s0, s1, t0, t1 } };
     while (!stack.empty()) {

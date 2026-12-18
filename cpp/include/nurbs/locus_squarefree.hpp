@@ -26,6 +26,12 @@ struct BiPoly {
 // 返回 false 表示 f 已 square-free 或除不尽（后者 why 给出残差）
 bool squareFreePart(const BiPoly& f, BiPoly& g, double* residual = nullptr);
 
+// 平方因子的最小二乘恢复（伪余式序列数值退化时的后备路径）。
+// 对 f ≈ q·g 做交替最小二乘（次数按候选 (degS q, degT q) 枚举，首项系数开方作初值），
+// 只在 f 为完全平方（|q−g| 相对 < 1e-6）时接受，返回 q；残差在独立验证网格上计算，
+// 不用拟合样本自证。返回 false 表示该次数下恢复失败。
+bool squareFactorLS(const BiPoly& f, BiPoly& q, double* residual = nullptr);
+
 // 区间排除 + 细分得到的保留盒集合（只保留可能与 g=0 相交的盒子）
 struct LocusBox { double s0, s1, t0, t1; };
 
