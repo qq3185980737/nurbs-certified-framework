@@ -203,6 +203,11 @@ int main(int argc, char** argv) {
     long long sislMissedRoots = 0, sislMissedPairs = 0, oursMissedRoots = 0, oursMissedPairs = 0;
     long long sislDup = 0, oursDup = 0, bothZero = 0, sislZeroOnly = 0;
     long long sislGenuineMissed = 0, sislFakeRoot = 0, oursGenuineMissed = 0, oursFakeRoot = 0;
+    // 匹配是"最近点"判据而非一一配对：两个 SISL 根可能同时落在同一个我方根的 1e-5 内。
+    // 这里把这部分计数单独打出来，使 |SISL|−漏根 与 |ours|−漏根 的差额可以逐项对账。
+    long long sislMatched = 0, oursMatched = 0;      // 至少有一个配对根的数量
+    long long sislShared = 0;                        // 匹配到"已被别的 SISL 根占用的"我方根的 SISL 根数
+    long long oursShared = 0;                        // 匹配到"已被别的我方根占用的" SISL 根的我方根数
     bool verbose = true; int shown = 0;
     long long budgetHits = 0;
     long long pairsRun = 0;   // 实际跑过的对数：--only 或改 perType 时也用真实分母
@@ -248,36 +253,53 @@ int main(int argc, char** argv) {
         ours += (long long)oc.size(); sisl += (long long)sc.size();
 
         int sm = 0, om = 0;
-        for (auto& s : sc) {
-            bool hit = false;
-            for (auto& o : oc) if (nearPoint(c1, s.first, c1, o.first, MATCH)) { hit = true; break; }
-            if (!hit) {
-                sm++;
-                // SISL 未匹配根：看它自身残差，判定是漏根还是 SISL 假根
-                double rx = evaluatePoint(c1, s.first).x - evaluatePoint(c2, s.second).x;
-                double ry = evaluatePoint(c1, s.first).y - evaluatePoint(c2, s.second).y;
-                double res = std::sqrt(rx * rx + ry * ry);
-                if (res <= 1e-6) sislGenuineMissed++; else sislFakeRoot++;
-                double du = 1e9, dv = 1e9;
-                for (auto& o : oc) { du = std::min(du, std::fabs(o.first - s.first)); dv = std::min(dv, std::fabs(o.second - s.second)); }
-                printf("    [sisl-only] u=%.6f v=%.6f res=%.1e nearest ours du=%.2e dv=%.2e %s\n",
-                       s.first, s.second, res, du, dv, res <= 1e-6 ? "genuine" : "FAKE");
-            }
-        }
-        for (auto& o : oc) {
-            bool hit = false;
-            for (auto& s : sc) if (nearPoint(c1, o.first, c1, s.first, MATCH)) { hit = true; break; }
-            if (!hit) {
-                om++;
-                double rx = evaluatePoint(c1, o.first).x - evaluatePoint(c2, o.second).x;
-                double ry = evaluatePoint(c1, o.first).y - evaluatePoint(c2, o.second).y;
-                double res = std::sqrt(rx * rx + ry * ry);
-                if (res <= 1e-6) oursGenuineMissed++; else oursFakeRoot++;
-                if (verbose && shown < 15) {
-                    shown++;
-                    printf("    [ours-only] u=%.6f v=%.6f residual=%.2e -> %s\n", o.first, o.second, res,
-                           res <= 1e-6 ? "genuine, SISL missed it" : "OURS FALSE POSITIVE");
+        // 先建双向匹配表：nearPoint 判据，不要求一一配对
+        std::vector<std::vector<int>> sMatch(sc.size()), oMatch(oc.size());
+        for (size_t si = 0; si < sc.size(); ++si)
+            for (size_t oi = 0; oi < oc.size(); ++oi)
+                if (nearPoint(c1, sc[si].first, c1, oc[oi].first, MATCH)) {
+                    sMatch[si].push_back((int)oi);
+                    oMatch[oi].push_back((int)si);
                 }
+        long long pairSislMatched = 0, pairOursMatched = 0, pairExtraSisl = 0, pairExtraOurs = 0;
+        for (size_t si = 0; si < sc.size(); ++si) if (!sMatch[si].empty()) ++pairSislMatched;
+        for (size_t oi = 0; oi < oc.size(); ++oi) if (!oMatch[oi].empty()) ++pairOursMatched;
+        for (size_t oi = 0; oi < oc.size(); ++oi)
+            if (oMatch[oi].size() > 1) pairExtraSisl += (long long)oMatch[oi].size() - 1;   // 多个 SISL 根共享一个本根
+        for (size_t si = 0; si < sc.size(); ++si)
+            if (sMatch[si].size() > 1) pairExtraOurs += (long long)sMatch[si].size() - 1;   // 多个本根共享一个 SISL 根
+        if (pairExtraSisl > 3 || pairExtraOurs > 3) {
+            printf("    [many-to-one] 本对: SISL有配对根=%lld 本有配对根=%lld 多SISL共享本根=%lld 多本共享SISL根=%lld\n",
+                   pairSislMatched, pairOursMatched, pairExtraSisl, pairExtraOurs);
+        }
+        sislMatched += pairSislMatched; oursMatched += pairOursMatched;
+        sislShared += pairExtraSisl; oursShared += pairExtraOurs;
+        for (size_t si = 0; si < sc.size(); ++si) {
+            if (!sMatch[si].empty()) continue;
+            sm++;
+            // SISL 未匹配根：看它自身残差，判定是漏根还是 SISL 假根
+            const double su = sc[si].first, sv = sc[si].second;
+            double rx = evaluatePoint(c1, su).x - evaluatePoint(c2, sv).x;
+            double ry = evaluatePoint(c1, su).y - evaluatePoint(c2, sv).y;
+            double res = std::sqrt(rx * rx + ry * ry);
+            if (res <= 1e-6) sislGenuineMissed++; else sislFakeRoot++;
+            double du = 1e9, dv = 1e9;
+            for (auto& o : oc) { du = std::min(du, std::fabs(o.first - su)); dv = std::min(dv, std::fabs(o.second - sv)); }
+            printf("    [sisl-only] u=%.6f v=%.6f res=%.1e nearest ours du=%.2e dv=%.2e %s\n",
+                   su, sv, res, du, dv, res <= 1e-6 ? "genuine" : "FAKE");
+        }
+        for (size_t oi = 0; oi < oc.size(); ++oi) {
+            if (!oMatch[oi].empty()) continue;
+            om++;
+            const double ou = oc[oi].first, ov = oc[oi].second;
+            double rx = evaluatePoint(c1, ou).x - evaluatePoint(c2, ov).x;
+            double ry = evaluatePoint(c1, ou).y - evaluatePoint(c2, ov).y;
+            double res = std::sqrt(rx * rx + ry * ry);
+            if (res <= 1e-6) oursGenuineMissed++; else oursFakeRoot++;
+            if (verbose && shown < 15) {
+                shown++;
+                printf("    [ours-only] u=%.6f v=%.6f residual=%.2e -> %s\n", ou, ov, res,
+                       res <= 1e-6 ? "genuine, SISL missed it" : "OURS FALSE POSITIVE");
             }
         }
         if (sm) { sislMissedRoots += sm; sislMissedPairs++; }
@@ -309,6 +331,12 @@ int main(int argc, char** argv) {
     printf("  残差判定: SISL 未匹配根中 真解(本漏) %lld / SISL 假根 %lld ; 本未匹配根中 真解(SISL 漏) %lld / 本假根 %lld\n",
            sislGenuineMissed, sislFakeRoot, oursGenuineMissed, oursFakeRoot);
     printf("  双方皆空 %lld 对；仅 SISL 有根 %lld 对\n", bothZero, sislZeroOnly);
+    printf("  匹配对账: SISL 有配对根=%lld, our 有配对根=%lld → 差额 %lld\n",
+           sislMatched, oursMatched, sislMatched - oursMatched);
+    printf("    其中 多个 SISL 根共享同一个本根: 多计 %lld；多个本根共享同一个 SISL 根: 少计 %lld\n",
+           sislShared, oursShared);
+    printf("    即 |SISL|−SISL漏根 = %lld，|ours|−ours漏根 = %lld，相差 %lld，全部来自上述非一一配对\n",
+           sisl - sislMissedRoots, ours - oursMissedRoots, (sisl - sislMissedRoots) - (ours - oursMissedRoots));
     if (useEnum) printf("  枚举盒数预算(2e6)耗尽的对数: %lld\n", budgetHits);
     printf("  平均根数/对: 本 %.4f  SISL %.4f\n", (double)ours / (double)pairsRun, (double)sisl / (double)pairsRun);
     printf("  总耗时: 本 %.2f s  SISL %.2f s\n", tOurs / 1e3, tSisl / 1e3);

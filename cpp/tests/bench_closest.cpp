@@ -164,16 +164,16 @@ int main(int argc, char** argv) {
 
     std::printf("==== certified closest-point / shortest-distance validation ====\n");
     std::printf("per type = %d, eps = %.0e, reference grid = %dx%d\n\n", perType, eps, GRID, GRID);
-    std::printf("%-16s %6s %8s %7s %12s %12s %10s %6s %12s %6s\n",
-                "type", "pairs", "disjoint", "found", "max|dd|", "max|dparam|",
+    std::printf("%-16s %6s %8s %7s %7s %12s %12s %10s %6s %12s %6s\n",
+                "type", "pairs", "disjoint", "found", "nostat", "max|dd|", "max|dparam|",
                 "boxes", "failA", "max|dd|B", "failB");
 
-    long long gPairs = 0, gDis = 0, gFound = 0, gFail = 0, gFailB = 0, gBoxes = 0;
+    long long gPairs = 0, gDis = 0, gFound = 0, gNostat = 0, gFail = 0, gFailB = 0, gBoxes = 0;
     double gGap = 0, gDev = 0, gGapB = 0;
     const auto t0 = std::chrono::steady_clock::now();
 
     for (int t = 0; t < 4; ++t) {
-        long long pairs = 0, dis = 0, found = 0, fail = 0, failB = 0, boxes = 0;
+        long long pairs = 0, dis = 0, found = 0, nostat = 0, fail = 0, failB = 0, boxes = 0;
         double maxGap = 0, maxDev = 0, maxGapB = 0;
         for (int i = 0; i < perType; ++i) {
             NURBSCurve a = make(t), b = make(t);
@@ -195,10 +195,14 @@ int main(int argc, char** argv) {
                 if (!r.converged) continue;
                 if (r.distance < cd) { cd = r.distance; cu = r.u; cv = r.v; any = true; }
             }
-            if (!any) continue;
-            refine(a, b, cu, cv, 1e-4, a.uMin, a.uMax, b.uMin, b.uMax);
-            cd = distAt(a, b, cu, cv);
-            ++found;
+            // 每条 disjoint 对都做参考比对：策略 A（旧前端）无收敛驻点时记入 nostat，
+            // 但策略 B（closestPoint，交付入口）与稠密参考照常评估，保证分母就是 disjoint 数。
+            if (!any) ++nostat;
+            if (any) {
+                refine(a, b, cu, cv, 1e-4, a.uMin, a.uMax, b.uMin, b.uMax);
+                cd = distAt(a, b, cu, cv);
+                ++found;
+            }
 
             double ru = 0, rv = 0;
             double rd = bruteMin(a, b, GRID, ru, rv);
@@ -207,18 +211,20 @@ int main(int argc, char** argv) {
             ClosestPointResult cp = closestPoint(a, b, opt);
             double gd = cp.distance;
 
-            double dd = std::fabs(cd - rd);
             double db = std::fabs(gd - rd);
-            double du = std::max(std::fabs(cu - ru), std::fabs(cv - rv));
-            if (dd > 1e-6) ++fail;
             if (db > 1e-6) ++failB;
-            if (dd > maxGap) maxGap = dd;
             if (db > maxGapB) maxGapB = db;
-            if (du > maxDev) maxDev = du;
+            if (any) {
+                double dd = std::fabs(cd - rd);
+                double du = std::max(std::fabs(cu - ru), std::fabs(cv - rv));
+                if (dd > 1e-6) ++fail;
+                if (dd > maxGap) maxGap = dd;
+                if (du > maxDev) maxDev = du;
+            }
         }
-        std::printf("%-16s %6lld %8lld %7lld %12.2e %12.2e %10lld %6lld %12.2e %6lld\n",
-                    TNAME[t], pairs, dis, found, maxGap, maxDev, boxes, fail, maxGapB, failB);
-        gPairs += pairs; gDis += dis; gFound += found; gFail += fail; gFailB += failB; gBoxes += boxes;
+        std::printf("%-16s %6lld %8lld %7lld %7lld %12.2e %12.2e %10lld %6lld %12.2e %6lld\n",
+                    TNAME[t], pairs, dis, found, nostat, maxGap, maxDev, boxes, fail, maxGapB, failB);
+        gPairs += pairs; gDis += dis; gFound += found; gNostat += nostat; gFail += fail; gFailB += failB; gBoxes += boxes;
         if (maxGap > gGap) gGap = maxGap;
         if (maxGapB > gGapB) gGapB = maxGapB;
         if (maxDev > gDev) gDev = maxDev;
@@ -226,10 +232,15 @@ int main(int argc, char** argv) {
 
     const auto t1 = std::chrono::steady_clock::now();
     const double sec = std::chrono::duration<double>(t1 - t0).count();
-    std::printf("\n%-16s %6lld %8lld %7lld %12.2e %12.2e %10s %6lld   (%.1f s)\n",
-                "TOTAL", gPairs, gDis, gFound, gGap, gDev, "-", gFail, sec);
+    std::printf("\n%-16s %6lld %8lld %7lld %7lld %12.2e %12.2e %10s %6lld %12.2e %6lld   (%.1f s)\n",
+                "TOTAL", gPairs, gDis, gFound, gNostat, gGap, gDev, "-", gFail, gGapB, gFailB, sec);
     std::printf("\ndisjoint  = pairs with no detected intersection (closest-point regime);\n");
-    std::printf("max|dd|   = worst |d_solver - d_bruteforce| over the disjoint pairs;\n");
+    std::printf("found     = disjoint pairs on which the legacy 5x5-seed front end returned a converged\n"
+                "            stationary candidate (strategy A); nostat = disjoint pairs on which it returned none.\n"
+                "            Strategy B (closestPoint, the delivered entry point) and the 401x401 reference\n"
+                "            are evaluated on every disjoint pair, so disjoint = found + nostat = denominator of failB.\n");
+    std::printf("max|dd|   = worst |d_solver - d_bruteforce| over the found pairs (strategy A);\n");
+    std::printf("max|dd|B  = the same over all disjoint pairs for strategy B;\n");
     std::printf("max|dp|   = worst parameter deviation in u or v;\n");
     std::printf("fail      = pairs whose distances disagree by more than 1e-6.\n");
     return 0;

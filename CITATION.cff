@@ -7,7 +7,7 @@ abstract: >-
   patch overlap. Roots are certified by the interval Krawczyk test; every box the enumeration can
   neither reject nor certify is counted and reported as undecided. Includes the benchmark sources
   behind each table of the manuscript, the C API and Python ctypes bindings, and the WebAssembly demo.
-version: "1.1.12"
+version: "1.1.13"
 date-released: "2026-12-19"
 license: MIT
 repository-code: "https://github.com/qq3185980737/nurbs-certified-framework"
