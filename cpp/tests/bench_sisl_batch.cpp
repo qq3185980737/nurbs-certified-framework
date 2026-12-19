@@ -205,9 +205,11 @@ int main(int argc, char** argv) {
     long long sislGenuineMissed = 0, sislFakeRoot = 0, oursGenuineMissed = 0, oursFakeRoot = 0;
     bool verbose = true; int shown = 0;
     long long budgetHits = 0;
+    long long pairsRun = 0;   // 实际跑过的对数：--only 或改 perType 时也用真实分母
     double tOurs = 0, tSisl = 0;
 
     auto runPair = [&](const NURBSCurve& c1, const NURBSCurve& c2) {
+        ++pairsRun;
         BVHIndex ia, ib; ia.build(c1, 7); ib.build(c2, 7);
         auto t0 = std::chrono::high_resolution_clock::now();
         std::vector<std::pair<double,double>> ov;
@@ -285,7 +287,9 @@ int main(int argc, char** argv) {
     };
 
     // ---- 批量 A：9 类 × perType ----
-    printf("==== SISL 批量对照 A：9 类 × %d = %d 对 ====\n", perType, 9 * perType);
+    const int plannedPairs = (onlyType >= 0 ? 1 : NUM_TYPES) * perType;
+    printf("==== SISL 批量对照 A：%s × %d = %d 对 ====\n",
+           onlyType >= 0 ? "1 类" : "9 类", perType, plannedPairs);
     for (int t = 0; t < NUM_TYPES; ++t) {
         if (onlyType >= 0 && t != onlyType) continue;
         for (int i = 0; i < perType; ++i) {
@@ -298,15 +302,15 @@ int main(int argc, char** argv) {
         printf("  [%d/%d] %-8s done: ours=%lld sisl=%lld\n", t + 1, NUM_TYPES, TNAME[t], ours, sisl);
         fflush(stdout);
     }
-    printf("\nA 汇总: 对=%d  本=%lld(原始%lld, 重复%lld)  SISL=%lld(原始%lld, 重复%lld)\n",
-           9 * perType, ours, oursRaw, oursDup, sisl, sislRaw, sislDup);
+    printf("\nA 汇总: 对=%lld  本=%lld(原始%lld, 重复%lld)  SISL=%lld(原始%lld, 重复%lld)\n",
+           pairsRun, ours, oursRaw, oursDup, sisl, sislRaw, sislDup);
     printf("  SISL 漏根 %lld 个，涉及 %lld 对；本框架漏根 %lld 个，涉及 %lld 对\n",
            sislMissedRoots, sislMissedPairs, oursMissedRoots, oursMissedPairs);
     printf("  残差判定: SISL 未匹配根中 真解(本漏) %lld / SISL 假根 %lld ; 本未匹配根中 真解(SISL 漏) %lld / 本假根 %lld\n",
            sislGenuineMissed, sislFakeRoot, oursGenuineMissed, oursFakeRoot);
     printf("  双方皆空 %lld 对；仅 SISL 有根 %lld 对\n", bothZero, sislZeroOnly);
     if (useEnum) printf("  枚举盒数预算(2e6)耗尽的对数: %lld\n", budgetHits);
-    printf("  平均根数/对: 本 %.4f  SISL %.4f\n", (double)ours / (9 * perType), (double)sisl / (9 * perType));
+    printf("  平均根数/对: 本 %.4f  SISL %.4f\n", (double)ours / (double)pairsRun, (double)sisl / (double)pairsRun);
     printf("  总耗时: 本 %.2f s  SISL %.2f s\n", tOurs / 1e3, tSisl / 1e3);
 
     // ---- 批量 B：稠密多交 ----
