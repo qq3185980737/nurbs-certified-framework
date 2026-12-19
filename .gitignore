@@ -172,3 +172,5 @@ docs/experiments/baselines/sisl_src/
 docs/experiments/baselines/sisl_build/
 docs/experiments/baselines/*.zip
 docs/experiments/baselines/src/*.o
+
+build2/

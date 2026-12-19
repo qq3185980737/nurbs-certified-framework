@@ -1,4 +1,4 @@
-﻿// ============================================================================
+// ============================================================================
 // bench_cert_batch.cpp — 路线 C 批量证书生成（基准实验）
 //   mode=acis   <data.txt> <outdir> <tau> : 解析 SURF/NURB 块，逐 face-pair 生成证书
 //   mode=random <N> <outdir> <tau>        : 生成 N 个随机相交对证书
@@ -53,6 +53,8 @@ static void put_box(std::string& s, const Box4& b) {
     s += "]";
 }
 
+static long long g_cover_claims = 0;   // leaves the cover itself certifies (4D or slice)
+
 static void emit_tree(std::string& s, const RBezierSurface& A, const RBezierSurface& B,
                       const RBezierSurface& rootA, const RBezierSurface& rootB,
                       const Box4& box, int depth, double tau, int max_depth) {
@@ -65,6 +67,7 @@ static void emit_tree(std::string& s, const RBezierSurface& A, const RBezierSurf
     if (leaf) {
         bool k4 = (nurbs::cert::krawczyk_4d_code(rootA, rootB, box, false, nullptr, nullptr) == 0);
         bool ks = (nurbs::cert::krawczyk_slice(rootA, rootB, box) == true);
+        if (k4 || ks) ++g_cover_claims;
         s += ",\"kind\":\"leaf\",\"status\":\"output\"";
         s += k4 ? ",\"claimed_4d\":true" : ",\"claimed_4d\":false";
         s += ks ? ",\"claimed_slice\":true" : ",\"claimed_slice\":false";
@@ -142,8 +145,31 @@ static bool write_cert(const RBezierSurface& A, const RBezierSurface& B, double 
     emit_patch(s, A); s += ","; emit_patch(s, B);
     s += "],\"tree\":";
     Box4 root{ Interval(0.0, 1.0), Interval(0.0, 1.0), Interval(0.0, 1.0), Interval(0.0, 1.0) };
+    g_cover_claims = 0;
     emit_tree(s, A, B, A, B, root, 0, tau, max_depth);
-    s += ",\"certified\":[]}";
+    // Existence witnesses.  Mode from CERT_POINT_WITNESS:
+    //   unset -> gap filler: only when the cover certified nothing and the
+    //            patch pair looks near-tangent somewhere;
+    //   "0"   -> off;   "1" -> force, regardless of the cover's claims.
+    // These boxes are existence statements (certified = slice Krawczyk), not
+    // coverage; the verifier rechecks each with exact rational arithmetic.
+    const char* pw = std::getenv("CERT_POINT_WITNESS");
+    bool want_pw;
+    if (pw && std::strcmp(pw, "0") == 0) want_pw = false;
+    else if (pw && std::strcmp(pw, "1") == 0) want_pw = true;
+    else want_pw = (g_cover_claims == 0) && nurbs::cert::likely_tangent(A, B);
+    std::vector<Box4> witnesses;
+    if (want_pw)
+        nurbs::cert::find_point_witnesses(A, B, witnesses,
+                                          (pw && std::strcmp(pw, "1") == 0) ? 1 : 8);
+    s += ",\"certified\":[";
+    for (std::size_t i = 0; i < witnesses.size(); ++i) {
+        if (i) s += ",";
+        s += "{\"box\":";
+        put_box(s, witnesses[i]);
+        s += ",\"origin\":\"point_witness\"}";
+    }
+    s += "]}";
     FILE* f = std::fopen(path.c_str(), "wb");
     if (!f) return false;
     std::fwrite(s.data(), 1, s.size(), f);

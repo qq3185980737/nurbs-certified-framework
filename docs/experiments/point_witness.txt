@@ -1,0 +1,87 @@
+Point witnesses for near-tangent SSI pairs  (Route A)
+=====================================================
+target  : bench_point_witness, bench_cert_batch (CERT_POINT_WITNESS)
+source  : cpp/include/nurbs/cert_ssi.hpp  find_point_witnesses()
+status  : existence witnesses only -- NOT coverage
+
+What this is
+------------
+A near-tangent pair can be impossible to certify leaf-by-leaf: the cover's
+parameter boxes are wide, the Jacobian is close to singular, and at tau = 1e-3
+no leaf passes Krawczyk.  Route A does the opposite: locate an intersection
+point numerically (Gauss-Newton over the 4 parameters, deterministic starts),
+then certify a tiny box of half-width 1e-6 .. 1e-5 around it with the same
+slice-Krawczyk test the verifier already accepts.  Each accepted box is an
+existence statement for that box only; the cover tree is untouched, so no
+coverage claim is made about the rest of the near-tangent arc.
+
+Build and run
+-------------
+  cmake -S cpp -B cpp/build -DCMAKE_BUILD_TYPE=Release
+  cmake --build cpp/build --target bench_point_witness bench_cert_batch
+  ./cpp/build/bench_point_witness
+
+Target configuration (paraboloid z=(2u-1)^2+(2v-1)^2 vs plane z=h),
+WSL2 g++ 11.4, -O2:
+
+case                     likelyT w1   wn   kry    err_geom  cont   cert@tau=1e-3
+z=0 (tangent point)      1       0    0    no     -1.00e+00 no     0
+z=1e-6 (circle r=1e-3)   1       1    8    yes    8.25e-12  yes    0
+z=1e-4 (circle r=1e-2)   1       1    8    yes    6.60e-13  yes    28
+z=1e-3 (circle r=3.2e-2) 1       1    8    yes    9.99e-16  yes    108
+z=0.5 (transverse)       1       1    8    yes    0.00e+00  yes    3040
+
+  w1 / wn : witnesses with max_n = 1 / max_n = 8 (min separation 2e-4)
+  kry     : slice Krawczyk accepts every reported box
+  err_geom: distance from the w1 centre to the exact circle of radius sqrt(h),
+            computed from (u,v) alone -- an independent check that the witness
+            sits on the real curve
+  cont    : interval residual over the box brackets zero in all three components
+  cert    : boxes the cover itself certifies at tau = 1e-3
+
+The first row that matters is h = 1e-6: the cover certifies nothing, and the
+witness supplies 8 boxes.  They are spread over the whole near-tangent circle
+(u from 0.4995 to 0.5005, i.e. the full +-1e-3 radius), each accepted by slice
+Krawczyk and each sitting on the circle to 8e-12.  Witness boxes for h = 1e-6:
+
+    w1 u=[0.4996458061,0.4996478061] v=[0.4996450875,0.4996470875]
+    w2 u=[0.4994990000,0.4995010000] v=[0.4999988612,0.5000008612]
+    w3 u=[0.4999993468,0.5000013468] v=[0.4994990001,0.4995010001]
+    w4 u=[0.4996453029,0.4996473029] v=[0.5003524096,0.5003544096]
+    w5 u=[0.4999989993,0.5000009993] v=[0.5004990000,0.5005010000]
+    w6 u=[0.5004370755,0.5004390755] v=[0.4997579814,0.4997599814]
+    w7 u=[0.5004989785,0.5005009785] v=[0.4999943600,0.4999963600]
+    w8 u=[0.5003832735,0.5003852735] v=[0.5003188967,0.5003208967]
+
+Limit of the method (stated, not hidden)
+----------------------------------------
+Exact tangency (h = 0, a single point, singular Jacobian) yields no witness:
+wn = 0 at h = 0.  This is consistent with the manuscript's position that
+Krawczyk says nothing at a multiple/contact root -- the witness does not change
+that, it only covers the near-tangent (transversal but poorly conditioned) case.
+
+Gate: gap filler, not a blanket
+-------------------------------
+CERT_POINT_WITNESS   unset -> add witnesses only when the cover certified
+                              nothing AND likely_tangent() is true (max 8)
+                     "0"   -> off
+                     "1"   -> force one witness per pair, regardless of cover
+
+Measured on `bench_cert_batch random 12 <out> 1e-3` (WSL2 g++ 11.4):
+
+mode            certified boxes   origins            wall
+unset (auto)    0                 -                  6.30 s
+CERT=0          0                 -                  6.34 s
+CERT=1          11                point_witness       6.43 s
+
+So the automatic gate leaves transverse pairs exactly as they were (their
+cover already certifies 3,040 leaves in the probe above, so the gate stays
+closed), and forcing it costs ~1.5 % wall time on these 12 pairs.  Note that
+likely_tangent() alone is a weak test -- it also fires on plainly transverse
+pairs -- which is why it is combined with "cover certified nothing" rather than
+used on its own.
+
+Witness boxes are emitted in the certificate's `certified` array with
+"origin":"point_witness".  cpp/aea/verify/ssi_verifier.py already defines
+`certified` as slice-existence boxes and rechecks each one with exact rational
+arithmetic, so no verifier change is needed and no new rule is introduced.

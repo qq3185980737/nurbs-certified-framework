@@ -12,6 +12,7 @@
 #include <limits>
 #include <algorithm>
 #include <cstddef>
+#include <cmath>
 
 #include "nurbs/interval_arith.hpp"
 
@@ -955,6 +956,204 @@ inline CertStats certify_boxes(const RBezierSurface& A, const RBezierSurface& B,
     }
     return st;
 }
+
+// ---------- Route A: near-tangent point existence witness ----------
+// The existing slice Krawczyk test is sound, but a full coverage box can be
+// too wide to contract.  Find a point numerically, then certify a tiny box
+// around it.  The verifier needs no new rule: it already accepts "certified".
+inline bool eval_point3(const RBezierSurface& A, double u, double v, double out[3]) {
+    Interval s[3], su[3], sv[3];
+    if (!eval_rational_duv(A, Interval::point(u), Interval::point(v), s, su, sv)) return false;
+    out[0] = s[0].mid(); out[1] = s[1].mid(); out[2] = s[2].mid();
+    return true;
+}
+
+inline double point_residual2(const RBezierSurface& A, const RBezierSurface& B, const double x[4]) {
+    double a[3], b[3];
+    if (!eval_point3(A, x[0], x[1], a)) return 1e300;
+    if (!eval_point3(B, x[2], x[3], b)) return 1e300;
+    double r0 = a[0] - b[0], r1 = a[1] - b[1], r2 = a[2] - b[2];
+    return r0 * r0 + r1 * r1 + r2 * r2;
+}
+
+inline bool solve4(double M[4][5], double x[4]) {
+    for (int col = 0; col < 4; ++col) {
+        int piv = col;
+        for (int r = col + 1; r < 4; ++r)
+            if (std::fabs(M[r][col]) > std::fabs(M[piv][col])) piv = r;
+        if (std::fabs(M[piv][col]) < 1e-16) return false;
+        if (piv != col) for (int j = col; j < 5; ++j) std::swap(M[piv][j], M[col][j]);
+        double d = M[col][col];
+        for (int j = col; j < 5; ++j) M[col][j] /= d;
+        for (int r = 0; r < 4; ++r) if (r != col) {
+            double f = M[r][col];
+            if (f == 0.0) continue;
+            for (int j = col; j < 5; ++j) M[r][j] -= f * M[col][j];
+        }
+    }
+    for (int i = 0; i < 4; ++i) x[i] = M[i][4];
+    return true;
+}
+
+inline bool gauss_newton_point(const RBezierSurface& A, const RBezierSurface& B,
+                               const double start[4], double out[4]) {
+    double x[4] = { start[0], start[1], start[2], start[3] };
+    for (int i = 0; i < 4; ++i) x[i] = std::min(1.0, std::max(0.0, x[i]));
+    for (int iter = 0; iter < 60; ++iter) {
+        double r2 = point_residual2(A, B, x);
+        if (r2 < 1e-24) break;
+        double a[3], b[3];
+        if (!eval_point3(A, x[0], x[1], a) || !eval_point3(B, x[2], x[3], b)) return false;
+        double r[3] = { a[0] - b[0], a[1] - b[1], a[2] - b[2] };
+        double J[3][4];
+        const double h = 1e-6;
+        for (int k = 0; k < 4; ++k) {
+            double xp[4] = { x[0], x[1], x[2], x[3] };
+            double xm[4] = { x[0], x[1], x[2], x[3] };
+            xp[k] = std::min(1.0, x[k] + h);
+            xm[k] = std::max(0.0, x[k] - h);
+            double ap[3], bp[3], am[3], bm[3];
+            if (!eval_point3(A, xp[0], xp[1], ap) || !eval_point3(B, xp[2], xp[3], bp) ||
+                !eval_point3(A, xm[0], xm[1], am) || !eval_point3(B, xm[2], xm[3], bm)) return false;
+            double d = xp[k] - xm[k];
+            if (d < 1e-14) { J[0][k] = J[1][k] = J[2][k] = 0.0; continue; }
+            J[0][k] = (ap[0] - bp[0] - (am[0] - bm[0])) / d;
+            J[1][k] = (ap[1] - bp[1] - (am[1] - bm[1])) / d;
+            J[2][k] = (ap[2] - bp[2] - (am[2] - bm[2])) / d;
+        }
+        double M[4][5] = {};
+        for (int i = 0; i < 4; ++i) {
+            for (int j = 0; j < 4; ++j) {
+                double acc = 0.0;
+                for (int k = 0; k < 3; ++k) acc += J[k][i] * J[k][j];
+                M[i][j] = acc + (i == j ? 1e-12 : 0.0);
+            }
+            double acc = 0.0;
+            for (int k = 0; k < 3; ++k) acc -= J[k][i] * r[k];
+            M[i][4] = acc;
+        }
+        double dx[4];
+        if (!solve4(M, dx)) return false;
+        double alpha = 1.0;
+        bool improved = false;
+        for (int ls = 0; ls < 20; ++ls) {
+            double xn[4];
+            for (int i = 0; i < 4; ++i) xn[i] = std::min(1.0, std::max(0.0, x[i] + alpha * dx[i]));
+            double nr2 = point_residual2(A, B, xn);
+            if (nr2 < r2) {
+                for (int i = 0; i < 4; ++i) x[i] = xn[i];
+                improved = true;
+                break;
+            }
+            alpha *= 0.5;
+        }
+        if (!improved) break;
+    }
+    for (int i = 0; i < 4; ++i) out[i] = x[i];
+    return point_residual2(A, B, x) < 1e-20;
+}
+
+// Collect up to max_n distinct existence witnesses (parameter points that are
+// "far enough" apart, so a near-tangent arc yields several points on it rather
+// than one).  Each witness is a Krawczyk-certified box around a numerically
+// located intersection point; this is an existence statement, never coverage.
+inline std::size_t find_point_witnesses(const RBezierSurface& A, const RBezierSurface& B,
+                                        std::vector<Box4>& out, std::size_t max_n = 1,
+                                        double min_sep = 2e-4) {
+    out.clear();
+    if (max_n == 0) return 0;
+    const double grid[3] = { 0.2, 0.5, 0.8 };
+    for (int pass = 0; pass < 2; ++pass) {
+        int count = (pass == 0) ? 27 : 64;
+        for (int s = 0; s < count; ++s) {
+            double start[4];
+            if (pass == 0) {
+                int q = s;
+                int d = q % 3; q /= 3;
+                int c = q % 3; q /= 3;
+                int b = q % 3; q /= 3;
+                int a = q % 3;
+                start[0] = grid[a]; start[1] = grid[b]; start[2] = grid[c]; start[3] = grid[d];
+            } else {
+                // deterministic space-filling starts, away from exact boundaries
+                for (int k = 0; k < 4; ++k) {
+                    double t = std::fmod(0.6180339887498949 * (s + 1) + 0.2718281828 * (k + 1), 1.0);
+                    start[k] = 0.02 + 0.96 * t;
+                }
+            }
+            double x[4];
+            if (!gauss_newton_point(A, B, start, x)) continue;
+            for (double hw : { 1e-6, 1e-7, 1e-5 }) {
+                // keep the box strictly inside [0,1]^4; boundary points are a
+                // different (patch-boundary) case and exact Krawczyk often fails.
+                bool inside = true;
+                for (int k = 0; k < 4; ++k) if (x[k] < 2 * hw || x[k] > 1 - 2 * hw) inside = false;
+                if (!inside) continue;
+                Box4 W;
+                W.u = Interval(x[0] - hw, x[0] + hw);
+                W.v = Interval(x[1] - hw, x[1] + hw);
+                W.s = Interval(x[2] - hw, x[2] + hw);
+                W.t = Interval(x[3] - hw, x[3] + hw);
+                if (krawczyk_slice(A, B, W)) {
+                    bool fresh = true;
+                    for (const Box4& P : out) {
+                        const Interval* a[4] = { &P.u, &P.v, &P.s, &P.t };
+                        const Interval* b[4] = { &W.u, &W.v, &W.s, &W.t };
+                        double d = 0.0;
+                        for (int k = 0; k < 4; ++k)
+                            d = std::max(d, std::fabs(a[k]->mid() - b[k]->mid()));
+                        if (d < min_sep) fresh = false;
+                    }
+                    if (fresh) {
+                        out.push_back(W);
+                        if (out.size() >= max_n) return out.size();
+                    }
+                    break;   // this start already produced (or duplicates) a witness
+                }
+            }
+        }
+    }
+    return out.size();
+}
+
+// Single-witness convenience wrapper.
+inline bool find_point_witness(const RBezierSurface& A, const RBezierSurface& B, Box4* out) {
+    std::vector<Box4> w;
+    if (find_point_witnesses(A, B, w, 1) == 0) return false;
+    *out = w[0];
+    return true;
+}
+
+// Cheap trigger for the automatic point witness: near-tangent/line-contact
+// cases have nearly parallel normals somewhere on the patch pair.
+inline bool likely_tangent(const RBezierSurface& A, const RBezierSurface& B) {
+    const double q[3] = { 0.1, 0.5, 0.9 };
+    for (int ai = 0; ai < 3; ++ai) for (int aj = 0; aj < 3; ++aj) {
+        Interval s1[3], s1u[3], s1v[3];
+        if (!eval_rational_duv(A, Interval::point(q[ai]), Interval::point(q[aj]), s1, s1u, s1v)) continue;
+        double n1[3];
+        n1[0] = s1u[1].mid() * s1v[2].mid() - s1u[2].mid() * s1v[1].mid();
+        n1[1] = s1u[2].mid() * s1v[0].mid() - s1u[0].mid() * s1v[2].mid();
+        n1[2] = s1u[0].mid() * s1v[1].mid() - s1u[1].mid() * s1v[0].mid();
+        double a = std::sqrt(n1[0] * n1[0] + n1[1] * n1[1] + n1[2] * n1[2]);
+        if (a < 1e-14) continue;
+        for (int bi = 0; bi < 3; ++bi) for (int bj = 0; bj < 3; ++bj) {
+            Interval s2[3], s2u[3], s2v[3];
+            if (!eval_rational_duv(B, Interval::point(q[bi]), Interval::point(q[bj]), s2, s2u, s2v)) continue;
+            double n2[3];
+            n2[0] = s2u[1].mid() * s2v[2].mid() - s2u[2].mid() * s2v[1].mid();
+            n2[1] = s2u[2].mid() * s2v[0].mid() - s2u[0].mid() * s2v[2].mid();
+            n2[2] = s2u[0].mid() * s2v[1].mid() - s2u[1].mid() * s2v[0].mid();
+            double b = std::sqrt(n2[0] * n2[0] + n2[1] * n2[1] + n2[2] * n2[2]);
+            if (b < 1e-14) continue;
+            double dot = (n1[0] * n2[0] + n1[1] * n2[1] + n1[2] * n2[2]) / (a * b);
+            if (std::fabs(dot) > 0.95) return true;
+        }
+    }
+    return false;
+}
+
+
 // ============================================================================
 // M5：相切认证 —— 接触函数 h = n·(S - P0) 的临界点 ∂h/∂u = ∂h/∂v = 0
 //   点相切：2x2 区间 Newton（Hessian 非奇异）

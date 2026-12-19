@@ -92,6 +92,8 @@ cmake --build cpp/build --target bench_deflation bench_deflate_regress bench_cov
 
 The logged outputs behind the manuscript's numbers are in `docs/experiments/`. `docs/experiments/ibex_compare.txt` additionally records the Ibex 2.9.1 runs quoted in §7 (`cpp/tests/ibex_compare.cpp`, built against an installed Ibex; not a default target because it needs that library).
 
+Near-tangent point witnesses (not a manuscript table, and not a coverage claim): `bench_point_witness` prints, for paraboloid-vs-plane at five gaps h, how many boxes the cover certifies at tau = 1e-3 next to how many existence witnesses can be certified around numerically located intersection points. At h = 1e-6 the cover certifies 0 boxes and 8 witnesses are found over the whole near-tangent circle; at exact tangency (h = 0) no witness exists, in line with the "no certificate at a contact root" position. `bench_cert_batch` emits these boxes in the certificate's `certified` array tagged `"origin":"point_witness"`, and only when the cover certified nothing (`CERT_POINT_WITNESS=1` forces it, `=0` disables it). Measurements and caveats: `docs/experiments/point_witness.txt`.
+
 
 Python `ctypes` bindings to the C API are under `cpp/python`. WASM frontend test: `node cpp/wasm/wasm_test.mjs`.
 

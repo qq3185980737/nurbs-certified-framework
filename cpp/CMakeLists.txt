@@ -280,6 +280,7 @@ set(NURBS_EXTRA_BENCHES
   bench_probe_pair
   bench_tangency_chain
   bench_near_tangent
+  bench_point_witness
   bench_nurbs_bezier
   bench_interval_tests
   bench_interval_tests2
