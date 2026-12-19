@@ -85,19 +85,34 @@ int main() {
     double tFast = std::chrono::duration<double>(tf1 - tf0).count();
 
     // ---- 解集合一致性 ----
-    int agreePairs = 0, checked = 0; double bestRes = 0;
+    int agreePairs = 0, checked = 0, diffPairs = 0, extraRoots = 0, lostRoots = 0;
+    double bestRes = 0;
     for (int i = 0; i < N; ++i) {
         auto ro = unifiedSolve(A[i], B[i], opt);
         auto ra = solveWithIndex(ia[i], A[i], ib[i], B[i], opt);
         std::vector<SolveResult> io, iacc;
         for (auto& s : ro) if (s.state == GeometryState::INTERSECTION) io.push_back(s);
         for (auto& s : ra) if (s.state == GeometryState::INTERSECTION) iacc.push_back(s);
-        int matched = 0;
-        for (auto& x : iacc)
+        // 匹配语义：最近邻 + 参数窗 1e-4。不用一对一贪心——两套解各自
+        // 可能把同一交点报出两个参数极近的副本，贪心会把副本错记成"丢失"。
+        int matchedIacc = 0, matchedIo = 0;
+        for (auto& x : iacc) {
             for (auto& y : io)
-                if (std::abs(x.u - y.u) < 1e-4 && std::abs(x.v - y.v) < 1e-4) { matched++; break; }
+                if (std::abs(x.u - y.u) < 1e-4 && std::abs(x.v - y.v) < 1e-4) { matchedIacc++; break; }
+        }
+        for (auto& y : io) {
+            for (auto& x : iacc)
+                if (std::abs(x.u - y.u) < 1e-4 && std::abs(x.v - y.v) < 1e-4) { matchedIo++; break; }
+        }
         if (io.empty() && iacc.empty()) { checked++; agreePairs++; }
-        else if (io.size() == iacc.size() && matched == (int)iacc.size()) { checked++; agreePairs++; }
+        else if (io.size() == iacc.size() && matchedIacc == (int)iacc.size()) { checked++; agreePairs++; }
+        else {
+            // 不一致要分开报：加速多出的交点（C⁰ 顶点处主路径 LM 漏解，
+            // 由解析支路补上）与加速丢掉的原版交点，两者含义完全不同。
+            checked++; diffPairs++;
+            extraRoots += (int)iacc.size() - matchedIacc;
+            lostRoots += (int)io.size() - matchedIo;
+        }
         for (auto& s : iacc) if (s.distance > bestRes) bestRes = s.distance;
     }
 
@@ -114,8 +129,9 @@ int main() {
            tFast * 1e3, fastInter, fastIter);
     printf("加速比    : 加速模式/原版 = %.2f×   完备模式/原版 = %.2f×\n", tOrig / tFast, tOrig / tSolve);
     printf("含建索引总加速比: %.2f×\n", tOrig / (tBuild + tSolve));
-    printf("相交解数一致: %d / %d 对\n", agreePairs, checked);
-    printf("加速交点最大残差: %.3e（应 < 1e-6）\n", bestRes);
+    printf("相交解数一致: %d / %d 对（不同 %d 对：加速多出 %d 个、丢失 %d 个）\n",
+           agreePairs, checked, diffPairs, extraRoots, lostRoots);
+    printf("加速交点最大残差: %.3e（判据 < 1e-6）\n", bestRes);
 
     // ---- A1：重负载对（高阶+密集叶对 → 每对初值多）下 串行 vs 并行 ----
     seed = 20261012u;

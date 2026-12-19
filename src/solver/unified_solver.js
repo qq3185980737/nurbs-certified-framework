@@ -798,6 +798,48 @@ function pieceBox(curve, a, b) {
 }
 
 /**
+ * 单点 p 到曲线 b 的最短距离与对应参数（网格扫描 + 黄金分割细化）。
+ * 与 C++ 实现逐位同构（同一取样量、同一循环次序），保证等价性夹具可复现。
+ */
+function nearestOnCurve(p, b) {
+    const M = 257;
+    const GOLD = 0.6180339887498949;
+    let bi = 0, bd = Infinity;
+    for (let j = 0; j < M; j++) {
+        const v = b.uMin + (b.uMax - b.uMin) * j / (M - 1);
+        const q = evaluatePoint(b, v);
+        const dx = p.x - q.x, dy = p.y - q.y;
+        const d = Math.sqrt(dx * dx + dy * dy);
+        if (d < bd) { bd = d; bi = j; }
+    }
+    let lo = b.uMin + (b.uMax - b.uMin) * Math.max(0, bi - 1) / (M - 1);
+    let hi = b.uMin + (b.uMax - b.uMin) * Math.min(M - 1, bi + 1) / (M - 1);
+    for (let it = 0; it < 60; it++) {
+        const x1 = hi - GOLD * (hi - lo), x2 = lo + GOLD * (hi - lo);
+        const q1 = evaluatePoint(b, x1), q2 = evaluatePoint(b, x2);
+        const d1x = p.x - q1.x, d1y = p.y - q1.y;
+        const d2x = p.x - q2.x, d2y = p.y - q2.y;
+        if (d1x * d1x + d1y * d1y < d2x * d2x + d2y * d2y) hi = x2; else lo = x1;
+    }
+    const vOut = 0.5 * (lo + hi);
+    const q = evaluatePoint(b, vOut);
+    const dx = p.x - q.x, dy = p.y - q.y;
+    return { v: vOut, distance: Math.sqrt(dx * dx + dy * dy) };
+}
+
+/** 单向“最大最近距离”：在 a 上均匀取样，取各样本到 b 的最短距离的最大值。 */
+function maxNearestGapOneWay(a, b) {
+    const S = 17;
+    let worst = 0;
+    for (let i = 0; i < S; i++) {
+        const u = a.uMin + (a.uMax - a.uMin) * i / (S - 1);
+        const r = nearestOnCurve(evaluatePoint(a, u), b);
+        if (r.distance > worst) worst = r.distance;
+    }
+    return worst;
+}
+
+/**
  * 求容差范围内的全部交点。
  * 算法：将 [u0,u1]×[v0,v1] 递归细分；对互相叠覆盖的解单元用 LM 抛光，再按容差聚类去重。
  * 相对多初值网格，本方法确定性覆盖、不漏交点（对正常横向交点）。
@@ -865,6 +907,34 @@ function findAllIntersections(curve1, curve2, options = {}) {
         if (!merged) out.push({ u: rr.u, v: rr.v, distance: rr.distance, point1: rr.point1, point2: rr.point2, iterations: rr.iterations });
     }
     out.sort((a, b) => a.u - b.u);
+
+    // 退化输入闸门：两曲线几何重合时，任何离散“交点”都不具意义，隔离+抛光会产出
+    // 成千上万个间距仅为一个聚类容差的伪根（同一三次曲线自比实测 2 047 条）。
+    // 判据：根足够密（相邻根只隔几个 paramTol）且双向最大最近距离在模型尺度容差内。
+    if (out.length >= 8) {
+        // 密度判据用“参数域的 2%”而非聚类容差：JS 侧隔离单元数远少于 C++（实测 147 个
+        // 间距约 0.8% 的伪根），按 paramTol 判会把两实现分成两种结论。
+        const denseU = 0.02 * (curve1.uMax - curve1.uMin);
+        const denseV = 0.02 * (curve2.uMax - curve2.uMin);
+        let fine = 0;
+        for (let i = 1; i < out.length; i++) {
+            if (out[i].u - out[i - 1].u <= denseU && out[i].v - out[i - 1].v <= denseV) fine++;
+        }
+        if (fine >= Math.trunc(0.6 * (out.length - 1))) {
+            let scale = 1;
+            for (const cp of curve1.controlPoints) {
+                scale = Math.max(scale, Math.max(Math.abs(cp.x), Math.abs(cp.y)));
+            }
+            const gap = Math.max(maxNearestGapOneWay(curve1, curve2), maxNearestGapOneWay(curve2, curve1));
+            if (gap <= 1e-6 * scale) {
+                // 只返回一个代表点（曲线在 1e-6 尺度上重合，交点集是连续统）
+                const u = 0.5 * (curve1.uMin + curve1.uMax);
+                const point1 = evaluatePoint(curve1, u);
+                const r = nearestOnCurve(point1, curve2);
+                return [{ u, v: r.v, distance: r.distance, point1, point2: evaluatePoint(curve2, r.v), iterations: 0 }];
+            }
+        }
+    }
     return out;
 }
 

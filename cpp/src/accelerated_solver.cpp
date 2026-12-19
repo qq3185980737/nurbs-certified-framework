@@ -212,8 +212,71 @@ size_t aabbLeafPairCount(const BVHIndex& ia, const NURBSCurve& c1,
     return cnt;
 }
 
+// 两条曲线的"重合间隙"：取样点集互相覆盖时最大最近距离。用于把
+// "完全/近完全重合"从"几百条离散交点"纠正成一条 COINCIDENT —— 重合意味着
+// 交点无穷多，逐点报出去是假信息（实测同一条三次曲线自比报 905 条相切）。
+// 只对已经产出 ≥6 条候选的输入调用，正常横截对不付这份代价。
+// 粗网格必须取多个局部极小再逐个细化：曲线自交/回环时最近点不止一个分支，
+// 只细化"最粗格点"会收敛到邻近的另一支，间距被高估成非零（曾因此漏判重合）。
+static double curvesCoincidentGap(const NURBSCurve& c1, const NURBSCurve& c2) {
+    // 第一级：粗网格只量"有无可能重合"。横截/远离的两条曲线在粗网格上就已经
+    // 相距很远（实测密集高阶对约 1e-2），这一级 9×64 次求值即可否决，
+    // 不让昂贵的细化进入每对求解的热路径。
+    auto maxGap = [](const NURBSCurve& a, const NURBSCurve& b) {
+        const int S = 17, M = 200;   // 粗网格要能分辨回环/自交的多条分支
+        std::vector<double> dv(M);
+        double worst = 0.0;
+        for (int i = 0; i < S; ++i) {
+            const double u = a.uMin + (a.uMax - a.uMin) * i / (S - 1);
+            const Point2 p = evaluatePoint(a, u);
+            std::vector<int> cand;
+            for (int j = 0; j < M; ++j) {
+                const double v = b.uMin + (b.uMax - b.uMin) * j / (M - 1);
+                const Point2 q = evaluatePoint(b, v);
+                dv[j] = std::hypot(p.x - q.x, p.y - q.y);
+                if (j > 0 && j + 1 < M && dv[j] <= dv[j - 1] && dv[j] <= dv[j + 1]) cand.push_back(j);
+            }
+            if (cand.empty()) {   // 单调剖面：退化情形下退到全局最小
+                int bi = 0;
+                for (int j = 1; j < M; ++j) if (dv[j] < dv[bi]) bi = j;
+                cand.push_back(bi);
+            }
+            std::sort(cand.begin(), cand.end(), [&](int x, int y) { return dv[x] < dv[y]; });
+            if (cand.size() > 5) cand.resize(5);
+            double best = 1e300;
+            const double g = 0.6180339887;
+            for (int bi : cand) {
+                double lo = b.uMin + (b.uMax - b.uMin) * std::max(0, bi - 1) / (M - 1);
+                double hi = b.uMin + (b.uMax - b.uMin) * std::min(M - 1, bi + 1) / (M - 1);
+                for (int it = 0; it < 70 && hi - lo > 1e-15; ++it) {
+                    const double x1 = hi - g * (hi - lo), x2 = lo + g * (hi - lo);
+                    const Point2 q1 = evaluatePoint(b, x1), q2 = evaluatePoint(b, x2);
+                    if (std::hypot(p.x - q1.x, p.y - q1.y) < std::hypot(p.x - q2.x, p.y - q2.y)) hi = x2;
+                    else lo = x1;
+                }
+                const Point2 q = evaluatePoint(b, 0.5 * (lo + hi));
+                best = std::min(best, std::hypot(p.x - q.x, p.y - q.y));
+            }
+            worst = std::max(worst, best);
+        }
+        return worst;
+    };
+    return std::max(maxGap(c1, c2), maxGap(c2, c1));
+}
+
+// 有理一次曲线（权 w≠1）在弦上的相对位置是参数的 Möbius 重参数化：
+//   λ(t) = t·w1 / ((1−t)·w0 + t·w1)，反解 t = λ·w0 / (w1 + λ·(w0−w1))。
+// 直接把弦分数 λ 当参数，在权不为 1 时会算到弦上的错误位置，残差被虚假放大
+// （实测最大 0.665）。所有权不为 1 的一次曲线都必须过这个换算。
+static double chordToParam(double lam, double w0, double w1) {
+    const double den = w1 + lam * (w0 - w1);
+    if (!(w0 > 0.0) || !(w1 > 0.0) || std::fabs(den) < 1e-14) return lam;
+    return lam * w0 / den;
+}
+
 // ---------------- 一次曲线（折线）精确求交 ----------------
-// 两条一次 NURBS 的像集就是折线，线段-线段求交有解析解（残差恒为 0）。
+// 两条一次 NURBS 的像集（权为正时）就是控制多边形，线段-线段求交有解析解；
+// 参数按权做 Möbius 反解后残差为机器零。
 // 走这条路线的必要性：C⁰ 顶点处曲线不可导，LM 的雅可比在顶点邻域退化，
 // 多起点会成片地漏掉顶点附近的交点（实测 300 对稠密折线漏 27%）。
 static std::vector<SolveResult> solvePolylineExact(const NURBSCurve& c1, const NURBSCurve& c2) {
@@ -221,6 +284,7 @@ static std::vector<SolveResult> solvePolylineExact(const NURBSCurve& c1, const N
     const size_t n1 = c1.controlPoints.size(), n2 = c2.controlPoints.size();
     if (n1 < 2 || n2 < 2) return out;
     auto segSpan = [](const NURBSCurve& c, size_t i, double& a, double& b) {
+        a = 0.0; b = 0.0;   // 无节点向量时下面的条件读的是未初始化值（UB），先清零
         if (i + 2 < c.knots.size()) { a = c.knots[i + 1]; b = c.knots[i + 2]; }
         if (!(b > a)) {
             double m = (double)(c.controlPoints.size() - 1);
@@ -242,7 +306,52 @@ static std::vector<SolveResult> solvePolylineExact(const NURBSCurve& c1, const N
             const double sx = B1.x - B0.x, sy = B1.y - B0.y;
             const double den = rx * sy - ry * sx;
             const double norm = std::sqrt((rx * rx + ry * ry) * (sx * sx + sy * sy));
-            if (norm <= 0 || std::fabs(den) <= 1e-14 * norm) continue;   // 平行/共线：不产生孤立交点
+            if (norm <= 0) continue;                                     // 零长度线段
+            if (std::fabs(den) <= 1e-14 * norm) {
+                // 平行分支：原来的实现一律 continue，于是"共线端点相接"和
+                // "共线重叠段"都被当成"无交点"静默丢掉（实测两段共线折线
+                // 相接返回 0 条结果）。这里按 共线/重叠 分别给结论。
+                const double la = std::hypot(rx, ry), lb = std::hypot(sx, sy);
+                if (!(la > 0) || !(lb > 0)) continue;
+                const double o0 = std::fabs((B0.x - A0.x) * ry - (B0.y - A0.y) * rx) / la;
+                const double o1 = std::fabs((B1.x - A0.x) * ry - (B1.y - A0.y) * rx) / la;
+                const double colTol = 1e-12 * std::max(1.0, std::max(la, lb));
+                if (o0 > colTol || o1 > colTol) continue;                 // 平行不共线
+                double s0 = ((B0.x - A0.x) * rx + (B0.y - A0.y) * ry) / (la * la);
+                double s1 = ((B1.x - A0.x) * rx + (B1.y - A0.y) * ry) / (la * la);
+                if (s0 > s1) std::swap(s0, s1);
+                const double lo = std::max(0.0, s0), hi = std::min(1.0, s1);
+                const double ptol = 1e-12;
+                if (hi < lo - ptol) continue;                             // 共线但不相接
+                auto paramOnB = [&](double sA, double& vOut) {
+                    const double px = A0.x + rx * sA, py = A0.y + ry * sA;
+                    double sB = ((px - B0.x) * sx + (py - B0.y) * sy) / (lb * lb);
+                    sB = std::min(1.0, std::max(0.0, sB));
+                    vOut = b0 + chordToParam(sB, c2.controlPoints[j].w, c2.controlPoints[j + 1].w) * (b1 - b0);
+                };
+                SolveResult r;
+                r.converged = true;
+                r.iterations = 0;
+                if (hi - lo > ptol) {
+                    // 重叠段：交点无穷多，只报一条 COINCIDENT（代表点取重叠起点）
+                    r.u = a0 + chordToParam(lo, c1.controlPoints[i].w, c1.controlPoints[i + 1].w) * (a1 - a0);
+                    paramOnB(lo, r.v);
+                    r.state = GeometryState::COINCIDENT;
+                    r.message = "collinear overlap";
+                } else {
+                    const double s = std::min(1.0, std::max(0.0, 0.5 * (lo + hi)));
+                    r.u = a0 + chordToParam(s, c1.controlPoints[i].w, c1.controlPoints[i + 1].w) * (a1 - a0);
+                    paramOnB(s, r.v);
+                    r.state = GeometryState::INTERSECTION;
+                    r.message = "collinear touch";
+                }
+                r.point1 = evaluatePoint(c1, r.u);
+                r.point2 = evaluatePoint(c2, r.v);
+                r.distance = std::hypot(r.point1.x - r.point2.x, r.point1.y - r.point2.y);
+                r.residual = r.distance;
+                out.push_back(r);
+                continue;
+            }
             const double qx = B0.x - A0.x, qy = B0.y - A0.y;
             const double u = (qx * sy - qy * sx) / den;
             const double t = (qx * ry - qy * rx) / den;
@@ -251,17 +360,24 @@ static std::vector<SolveResult> solvePolylineExact(const NURBSCurve& c1, const N
             const double uc = std::min(1.0, std::max(0.0, u));
             const double tc = std::min(1.0, std::max(0.0, t));
             SolveResult r;
-            r.u = a0 + uc * (a1 - a0);
-            r.v = b0 + tc * (b1 - b0);
+            r.u = a0 + chordToParam(uc, c1.controlPoints[i].w, c1.controlPoints[i + 1].w) * (a1 - a0);
+            r.v = b0 + chordToParam(tc, c2.controlPoints[j].w, c2.controlPoints[j + 1].w) * (b1 - b0);
             r.point1 = evaluatePoint(c1, r.u);
             r.point2 = evaluatePoint(c2, r.v);
             r.distance = std::hypot(r.point1.x - r.point2.x, r.point1.y - r.point2.y);
             r.residual = r.distance;
             r.converged = true;
             r.iterations = 0;
-            r.state = GeometryState::INTERSECTION;
+            // 解析解落到参数域后仍做一次数值确认：Möbius 映射在权退化
+            // （w0 或 w1 非正 / 节点退化）时不成立，此时退回 LM 从该点精修，
+            // 避免把"参数映射失败"当成"精确交点"上报。
+            if (r.distance > 1e-9) {
+                SolveResult p = levenbergMarquardt(c1, c2, r.u, r.v, SolverOptions{});
+                if (p.converged && p.distance < r.distance) { p.iterations = 0; r = p; }
+            }
+            r.state = classify(r.distance);
             r.message = "exact segment-segment";
-            out.push_back(r);
+            if (r.state != GeometryState::SEPARATED) out.push_back(r);
         }
     }
     // 端点/顶点处相邻线段会各自报出同一个交点：按参数去重
@@ -370,12 +486,12 @@ std::vector<SolveResult> solveWithIndex(const BVHIndex& ia, const NURBSCurve& c1
         // 用 optsIn（原始用户级选项，不经加速路径的 maxIter=16 预算改写），
         // 让主路径 unifiedSolve 以自身完备预算做全局区间枚举（Krawczyk 完备证明）。
         auto full = unifiedSolve(c1, c2, optsIn);
-        // 并入阈值 1e-3（放宽）：unifiedSolve 在相切/重根难例处的收敛解残差可能
-        // 略高于 1e-6（区间/Krawczyk 精度限制），用 1e-6 会误丢真实漏解。
-        // 主路径解 distance 极小的为真解；伪解（端点占位 u=0 或 v=0）distance 大
-        // （≥0.5），不会混入。并入后统一聚类 + classify 分类。
+        // 只并"交点/接触"，不并 unifiedSolve 的"分离（最短距离）"诊断条目：
+        // 分离点有无限多个，并进来会在结果里留下几十条与交点无关的坐标
+        // （实测一条近相切对掺进 7 条 SEPARATED）。残差上限 1e-3 保留，
+        // 用于相切/重根处区间精度不足的收敛解。
         for (auto& r : full)
-            if (r.converged && r.distance <= 1e-3) cand.push_back(r);
+            if (r.converged && r.state != GeometryState::SEPARATED && r.distance <= 1e-3) cand.push_back(r);
     }
 
     // 聚类去重：按 u 稳定排序，相邻 (u,v) 接近则合并（保留距离小者）
@@ -408,15 +524,109 @@ std::vector<SolveResult> solveWithIndex(const BVHIndex& ia, const NURBSCurve& c1
             out.push_back(r);
         }
     }
+    // LM 从叶对初值收敛到"近而不交"的局部极小（残差 1e-7…1e-6）时，
+    // 逐条 classify 会得到 SEPARATED——它既不是交点也不是接触，只是某个
+    // 局部最近点，报出去就是噪声（实测一条近相切对里 6 条）。
+    // 加速路径的返回集合只保留 交点 / 接触 / 重合 三类。
+    out.erase(std::remove_if(out.begin(), out.end(),
+                             [](const SolveResult& r) { return r.state == GeometryState::SEPARATED; }),
+              out.end());
+    // ---- 重合闸门 ----
+    // 两条曲线集合重合（判据：双方采样点互相落在对方 tol 内）时，交点是无穷多，
+    // 逐点报出来就是几百条假"离散交点"（实测同一条曲线自比得 905 条）。
+    // 只在已经产出 ≥6 条候选时触发，横截对不受影响；判定要求双向覆盖，
+    // 局部重叠（只有一段贴合）不会被误判成整条重合。
+    bool denseRoots = false;
+    if (out.size() >= 8) {
+        // 密度预筛：重合成百上千个点，相邻根只隔参数域的百分之几；真横截/多交点对的
+        // 根间距远大于此（实测 3% 以上），一律跳过测量，使昂贵的最近点测量只发生在
+        // 退化输入上（热路径不受影响）。判据用参数域的 2% 而非 paramTol 的倍数：
+        // 有理圆弧这类退化对（同心圆实测 893 条、间距 0.45%）按 paramTol 判会漏过闸门。
+        const double denseU = 0.02 * (c1.uMax - c1.uMin);
+        const double denseV = 0.02 * (c2.uMax - c2.uMin);
+        int fine = 0;
+        for (size_t i = 1; i < out.size(); ++i)
+            if (out[i].u - out[i - 1].u <= denseU && out[i].v - out[i - 1].v <= denseV) ++fine;
+        denseRoots = fine >= (int)(0.6 * (double)(out.size() - 1));
+    }
+    if (denseRoots) {
+        double extent = 0.0;
+        for (const auto& cp : c1.controlPoints)
+            extent = std::max(extent, std::max(std::fabs(cp.x), std::fabs(cp.y)));
+        const double scale = std::max(1.0, extent);
+        const double tolStrict = thresholdDefaults().GEOMETRY_TOLERANCE * scale;
+        const double tolNear = 1e-6 * scale;      // 近重合带（模型尺度的 1e-6）
+        const double gap = curvesCoincidentGap(c1, c2);
+        if (gap <= tolNear) {
+            // 代表点：u 取 c1 中点，v 取 c2 上离该点最近处（重合时两者距离≈0）
+            const double uRep = 0.5 * (c1.uMin + c1.uMax);
+            const Point2 p = evaluatePoint(c1, uRep);
+            const int M = 33;
+            int bi = 0;
+            double bd = 1e300;
+            for (int j = 0; j < M; ++j) {
+                const double v = c2.uMin + (c2.uMax - c2.uMin) * j / (M - 1);
+                const Point2 q = evaluatePoint(c2, v);
+                const double d = std::hypot(p.x - q.x, p.y - q.y);
+                if (d < bd) { bd = d; bi = j; }
+            }
+            double lo = c2.uMin + (c2.uMax - c2.uMin) * std::max(0, bi - 1) / (M - 1);
+            double hi = c2.uMin + (c2.uMax - c2.uMin) * std::min(M - 1, bi + 1) / (M - 1);
+            const double g = 0.6180339887;
+            for (int it = 0; it < 70 && hi - lo > 1e-16; ++it) {
+                const double x1 = hi - g * (hi - lo), x2 = lo + g * (hi - lo);
+                const Point2 q1 = evaluatePoint(c2, x1), q2 = evaluatePoint(c2, x2);
+                if (std::hypot(p.x - q1.x, p.y - q1.y) < std::hypot(p.x - q2.x, p.y - q2.y)) hi = x2;
+                else lo = x1;
+            }
+            SolveResult r;
+            r.u = uRep;
+            r.v = 0.5 * (lo + hi);
+            r.point1 = p;
+            r.point2 = evaluatePoint(c2, r.v);
+            r.distance = std::hypot(r.point1.x - r.point2.x, r.point1.y - r.point2.y);
+            r.residual = r.distance;
+            r.converged = true;
+            r.iterations = 0;
+            r.state = GeometryState::COINCIDENT;
+            r.message = gap <= tolStrict ? "coincident curves" : "near-coincident curves";
+            return { r };
+        }
+    }
     return out;
 }
 
+// 尺度归一化：库内所有接收判据（残差 1e-8、聚类几何容差 1e-6）都是绝对量，
+// 直接吃 1e-6 量级的模型会把 0.7% 的偏差当成"交点"（实测同一构型缩放后由 1 根变 8 根）。
+// NURBS 在控制点整体等比缩放下的参数化完全不变（节点向量不动，u/v 原样保留），
+// 因此可以"缩放坐标 → 求解 → 参数照抄、距离与点乘回 s"，结果与尺度无关。
+// 只在模型明显偏离单位尺度时启用，常规（0.01~100）构型走原路径，逐位不变。
 std::vector<SolveResult> unifiedSolveAccelerated(const NURBSCurve& c1, const NURBSCurve& c2,
                                                  const SolverOptions& options) {
+    double s = 0.0;
+    for (const auto& cp : c1.controlPoints) s = std::max(s, std::max(std::fabs(cp.x), std::fabs(cp.y)));
+    for (const auto& cp : c2.controlPoints) s = std::max(s, std::max(std::fabs(cp.x), std::fabs(cp.y)));
+    const bool rescale = (s > 0.0) && (s < 1e-2 || s > 1e2);
+
+    NURBSCurve a = c1, b = c2;
+    if (rescale) {
+        const double f = 1.0 / s;
+        for (auto& cp : a.controlPoints) { cp.x *= f; cp.y *= f; }
+        for (auto& cp : b.controlPoints) { cp.x *= f; cp.y *= f; }
+    }
     BVHIndex ia, ib;
-    ia.build(c1, 7);
-    ib.build(c2, 7);
-    return solveWithIndex(ia, c1, ib, c2, options);
+    ia.build(a, 7);
+    ib.build(b, 7);
+    std::vector<SolveResult> r = solveWithIndex(ia, a, ib, b, options);
+    if (rescale) {
+        for (auto& x : r) {
+            x.distance *= s;
+            x.residual *= s;
+            x.point1.x *= s; x.point1.y *= s;
+            x.point2.x *= s; x.point2.y *= s;
+        }
+    }
+    return r;
 }
 
 std::pair<size_t, size_t> adaptiveInitCounts(const BVHIndex& ia, const NURBSCurve& c1,

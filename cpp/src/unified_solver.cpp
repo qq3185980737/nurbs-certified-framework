@@ -352,9 +352,13 @@ std::vector<Region> findCandidateRegions(const NURBSCurve& curve1, const NURBSCu
 SolveResult globalOptimization(const NURBSCurve& curve1, const NURBSCurve& curve2,
                                const SolverOptions& options) {
     const std::vector<Point2> denseGrid = generateGridSamples(10, 10);
-    SolveResult* bestConverged = nullptr;
+    // 只保留“当前最优”的值语义副本。原实现用裸 new 覆盖指针，每次刷新最优都漏一块
+    // （ASan 实测每次调用泄漏十余个 SolveResult），这里改为栈上对象 + 标志位。
+    SolveResult bestConverged;
+    bool hasConverged = false;
     double minConvDistance = std::numeric_limits<double>::infinity();
-    SolveResult* bestAny = nullptr;
+    SolveResult bestAny;
+    bool hasAny = false;
     double minAnyDistance = std::numeric_limits<double>::infinity();
 
     for (const auto& sample : denseGrid) {
@@ -363,19 +367,16 @@ SolveResult globalOptimization(const NURBSCurve& curve1, const NURBSCurve& curve
         SolveResult result = levenbergMarquardt(curve1, curve2, sample.x, sample.y, o);
         if (result.distance < minAnyDistance) {
             minAnyDistance = result.distance;
-            bestAny = new SolveResult(std::move(result));
+            bestAny = result;
+            hasAny = true;
         }
         if (result.converged && result.distance < minConvDistance) {
             minConvDistance = result.distance;
-            bestConverged = new SolveResult(std::move(result));
+            bestConverged = result;
+            hasConverged = true;
         }
     }
-    if (bestConverged || bestAny) {
-        SolveResult pick = bestConverged ? *bestConverged : *bestAny;
-        delete bestConverged; delete bestAny;
-        return pick;
-    }
-    delete bestConverged; delete bestAny;
+    if (hasConverged || hasAny) return hasConverged ? bestConverged : bestAny;
     SolveResult fallback;
     fallback.state = GeometryState::UNDETERMINED;
     fallback.u = 0.5; fallback.v = 0.5;
@@ -486,6 +487,53 @@ AABB pieceBox(const NURBSCurve& curve, double a, double b) {
     return { minX, minY, maxX, maxY };
 }
 
+namespace {
+
+// 单点 p 到曲线 b 的最短距离与对应参数（网格扫描 + 黄金分割细化）。
+// 与 JS 实现逐位同构：同一取样量、同一循环次序，保证 C++/JS 等价性夹具可复现。
+double nearestOnCurve(const Point2& p, const NURBSCurve& b, double& vOut) {
+    const int M = 257;
+    const double GOLD = 0.6180339887498949;
+    int bi = 0;
+    double bd = 1e300;
+    for (int j = 0; j < M; ++j) {
+        const double v = b.uMin + (b.uMax - b.uMin) * j / (M - 1);
+        const Point2 q = evaluatePoint(b, v);
+        const double dx = p.x - q.x, dy = p.y - q.y;
+        const double d = std::sqrt(dx * dx + dy * dy);
+        if (d < bd) { bd = d; bi = j; }
+    }
+    double lo = b.uMin + (b.uMax - b.uMin) * std::max(0, bi - 1) / (M - 1);
+    double hi = b.uMin + (b.uMax - b.uMin) * std::min(M - 1, bi + 1) / (M - 1);
+    for (int it = 0; it < 60; ++it) {
+        const double x1 = hi - GOLD * (hi - lo), x2 = lo + GOLD * (hi - lo);
+        const Point2 q1 = evaluatePoint(b, x1), q2 = evaluatePoint(b, x2);
+        const double d1x = p.x - q1.x, d1y = p.y - q1.y;
+        const double d2x = p.x - q2.x, d2y = p.y - q2.y;
+        if (d1x * d1x + d1y * d1y < d2x * d2x + d2y * d2y) hi = x2; else lo = x1;
+    }
+    vOut = 0.5 * (lo + hi);
+    const Point2 q = evaluatePoint(b, vOut);
+    const double dx = p.x - q.x, dy = p.y - q.y;
+    return std::sqrt(dx * dx + dy * dy);
+}
+
+// 单向“最大最近距离”：在 a 上均匀取样，取各样本到 b 的最短距离的最大值。
+// 两曲线重合时该值≈0（采样点全落在对方曲线上），可据此识别退化输入。
+double maxNearestGapOneWay(const NURBSCurve& a, const NURBSCurve& b) {
+    const int S = 17;
+    double worst = 0.0;
+    double v = 0.0;
+    for (int i = 0; i < S; ++i) {
+        const double u = a.uMin + (a.uMax - a.uMin) * i / (S - 1);
+        const double d = nearestOnCurve(evaluatePoint(a, u), b, v);
+        worst = std::max(worst, d);
+    }
+    return worst;
+}
+
+} // namespace
+
 std::vector<Root> findAllIntersections(const NURBSCurve& curve1, const NURBSCurve& curve2,
                                        const SolverOptions& options) {
     const double tolerance = options.tolerance > 0 ? options.tolerance : GEOMETRY_TOLERANCE;
@@ -560,6 +608,38 @@ std::vector<Root> findAllIntersections(const NURBSCurve& curve1, const NURBSCurv
     }
     std::stable_sort(out.begin(), out.end(),
               [](const Root& a, const Root& b) { return a.u < b.u; });
+
+    // 退化输入闸门：两曲线几何重合时，任何离散“交点”都不具意义，隔离+抛光会产出
+    // 成千上万个间距仅为一个聚类容差的伪根（同一三次曲线自比实测 2 047 条）。
+    // 判据：根足够密（相邻根只隔几个 paramTol）且双向最大最近距离在模型尺度容差内。
+    if (out.size() >= 8) {
+        // 密度判据用“参数域的 2%”而非聚类容差：JS 侧隔离单元数远少于 C++（实测 147 个
+        // 间距约 0.8% 的伪根），按 paramTol 判会把两实现分成两种结论。
+        const double denseU = 0.02 * (curve1.uMax - curve1.uMin);
+        const double denseV = 0.02 * (curve2.uMax - curve2.uMin);
+        int fine = 0;
+        for (size_t i = 1; i < out.size(); ++i)
+            if (out[i].u - out[i - 1].u <= denseU && out[i].v - out[i - 1].v <= denseV) ++fine;
+        if (fine >= (int)(0.6 * (double)(out.size() - 1))) {
+            double scale = 1.0;
+            for (const auto& cp : curve1.controlPoints)
+                scale = std::max(scale, std::max(std::fabs(cp.x), std::fabs(cp.y)));
+            const double gap = std::max(maxNearestGapOneWay(curve1, curve2),
+                                        maxNearestGapOneWay(curve2, curve1));
+            if (gap <= 1e-6 * scale) {
+                // 只返回一个代表点（曲线在 1e-6 尺度上重合，交点集是连续统）
+                Root rep;
+                rep.u = 0.5 * (curve1.uMin + curve1.uMax);
+                rep.point1 = evaluatePoint(curve1, rep.u);
+                rep.distance = nearestOnCurve(rep.point1, curve2, rep.v);
+                rep.point2 = evaluatePoint(curve2, rep.v);
+                rep.iterations = 0;
+                std::vector<Root> single;
+                single.push_back(rep);
+                return single;
+            }
+        }
+    }
     return out;
 }
 
