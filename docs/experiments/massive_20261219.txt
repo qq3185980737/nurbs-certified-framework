@@ -1,0 +1,24 @@
+==== run on tag v1.1.12 (commit a2533f8) + registration-only CMake change, g++ 11.4 ====
+platform: WSL2 Ubuntu 22.04, -O2 -std=c++17, no fast-math
+command : cmake -S cpp -B <build> -DCMAKE_BUILD_TYPE=Release && cmake --build <build> --target <bench>
+note    : at tag v1.1.12 these three benches were not CMake targets; this run uses
+          the current tree, whose numerical code at v1.1.12 is unchanged.
+
+argv    : (defaults)
+
+==== 综合：NURBS 曲线类型全覆盖 × 跨类型相交（每类型 1000 组）====
+
+  直线       : 1000 组，求解交点  365，δ=1e-5 证明  365 → 证明率 100.0%
+  二次       : 1000 组，求解交点  537，δ=1e-5 证明  537 → 证明率 100.0%
+  三次       : 1000 组，求解交点  628，δ=1e-5 证明  628 → 证明率 100.0%
+  高次       : 1000 组，求解交点  700，δ=1e-5 证明  700 → 证明率 100.0%
+  圆弧       : 1000 组，求解交点  232，δ=1e-5 证明  232 → 证明率 100.0%
+  椭圆       : 1000 组，求解交点  263，δ=1e-5 证明  263 → 证明率 100.0%
+  折角       : 1000 组，求解交点  327，δ=1e-5 证明  327 → 证明率 100.0%
+  闭曲线    : 1000 组，求解交点  804，δ=1e-5 证明  804 → 证明率 100.0%
+  非均匀+权重 : 1000 组，求解交点  822，δ=1e-5 证明  822 → 证明率 100.0%
+
+  总计 9000 组，横截交点 4678，证明 4678 → 总证明率 100.0%
+
+结论：9 类曲线每类型 1000 组（跨类型配对）求解定位 + Krawczyk 证明；上面的比率只说明
+      已定位的交点都被证明唯一，不是检测完备性声明——覆盖与未决盒见 bench_cover_audit。

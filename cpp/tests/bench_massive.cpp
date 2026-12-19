@@ -3,7 +3,9 @@
 //   9 类曲线：直线(L)/二次(Q)/三次(C)/高次(H)/圆弧(A,有理w)/椭圆(E,有理w)/
 //             折角(K,C⁰)/闭曲线(O,整圆)/非均匀+权重(NU)。
 //   每种类型作 c1 与混合类型 c2 求交 1000 组（跨类型配对），求解定位 + Krawczyk 证明。
-//   统计每类型求解交点总数、证明数、覆盖率 → 类型全覆盖 + 跨类型相交证据。
+//   统计每类型求解交点总数、证明数、证明率（proved / detected）。
+//   注意：这里的"证明率"是相对已定位交点而言，不是覆盖/完备性声明；覆盖与未决盒
+//   由 bench_cover_audit（Table 1）报告。
 // 自包含（用主库接口）。
 // ============================================================================
 #include "nurbs/unified_solver.hpp"
@@ -121,11 +123,12 @@ int main() {
             }
         }
         totalSols += sols; totalProven += proven;
-        printf("  %-12s : %4lld 组，求解交点 %4lld，δ=1e-5 证明 %4lld → 覆盖率 %5.1f%%\n",
+        printf("  %-12s : %4lld 组，求解交点 %4lld，δ=1e-5 证明 %4lld → 证明率 %5.1f%%\n",
                TNAME[t], (long long)PER, sols, proven, sols ? 100.0 * proven / sols : 0.0);
     }
-    printf("\n  总计 %d 组，横截交点 %lld，证明 %lld → 总覆盖率 %.1f%%\n",
+    printf("\n  总计 %d 组，横截交点 %lld，证明 %lld → 总证明率 %.1f%%\n",
            NUM_TYPES * PER, totalSols, totalProven, totalSols ? 100.0 * totalProven / totalSols : 0.0);
-    printf("\n结论：9 类曲线每类型 1000 组（跨类型配对）求解定位 + Krawczyk 证明，覆盖率与正确性汇总如上。\n");
+    printf("\n结论：9 类曲线每类型 1000 组（跨类型配对）求解定位 + Krawczyk 证明；上面的比率只说明\n"
+           "      已定位的交点都被证明唯一，不是检测完备性声明——覆盖与未决盒见 bench_cover_audit。\n");
     return 0;
 }

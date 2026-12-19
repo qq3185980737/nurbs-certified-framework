@@ -1,0 +1,23 @@
+==== run on tag v1.1.12 (commit a2533f8) + CMake registration, g++ 11.4 ====
+platform: WSL2 Ubuntu 22.04, -O2 -std=c++17, no fast-math
+command : cmake -S cpp -B <build> -DCMAKE_BUILD_TYPE=Release && cmake --build <build> --target <bench>
+note    : bench_closest and bench_degeneracy_sweep were not CMake targets at this tag;
+          only their add_executable registration was added, numerical code is untouched.
+
+argv    : (defaults)
+
+==== certified closest-point / shortest-distance validation ====
+per type = 60, eps = 1e-09, reference grid = 401x401
+
+type              pairs disjoint   found      max|dd|  max|dparam|      boxes  failA     max|dd|B  failB
+bezier-quad          60       34      34     1.92e-01     8.73e-01          0      2     1.35e-15      0
+bezier-cubic         60       25      25     3.16e-01     9.47e-01          0      7     5.02e-15      0
+arc                  60       48      47     2.26e-15     5.57e-07          0      0     4.56e-15      0
+nonuniform           60       11      11     2.28e-01     1.00e+00          0      4     1.32e-16      0
+
+TOTAL               240      118     117     3.16e-01     1.00e+00          -     13   (1.2 s)
+
+disjoint  = pairs with no detected intersection (closest-point regime);
+max|dd|   = worst |d_solver - d_bruteforce| over the disjoint pairs;
+max|dp|   = worst parameter deviation in u or v;
+fail      = pairs whose distances disagree by more than 1e-6.

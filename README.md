@@ -2,7 +2,7 @@
 
 A unified **certified** numerical framework for NURBS / Bézier geometric interrogation. Curve **intersection**, **shortest distance**, **degeneracy recovery**, **genuine surface self-intersection**, and **coplanar patch overlap** are all solved from a single mathematical core built on strict interval arithmetic with conservative outward widening and the classical interval **Krawczyk** theorem.
 
-Every reported root is certified — the framework emits **zero false positives and zero false certificates** on its full regression suite.
+Every root the framework reports is certified, and every box the test can neither reject nor certify is counted and reported as undecided instead of being dropped — the framework emits **zero false positives and zero false certificates** on its full regression suite.
 
 ## SSI-Cert (SoftwareX package)
 
@@ -31,12 +31,13 @@ scope, and limitations.
 
 | Regression | Result |
 |---|---|
-| 9,000 curve pairs (9 geometry types × 1,000) | 4,675 certified intersections, **100% certified, 0 false positives** |
+| 9,000 curve pairs (9 geometry types × 1,000) | 4,755 detections, **4,678 certified**, 0 false positives, 83 duplicate detections, 947,736 undecided terminal boxes (86,335 of them not adjacent to any proved box) |
 | 4,000 degenerate curves + 3,000 degenerate surfaces | full recovery, **0 false certificates** |
 | 500 self-intersecting + 500 regular patches | 500/500 certified, **0 false positives** |
 | 500 overlapping + 500 separated patch pairs | 500/500 detected, **0 false certificates** |
+| 4,950-pair SISL comparison (`bench_sisl --enum`) | ours 4,612 vs SISL 4,688 certified intersections; 198 SISL-only roots over 161 pairs, 124 ours-only over 119 pairs; the enumeration budget (2e6 boxes) is exhausted on 34 pairs, so the complete mode still leaves undecided pairs |
 
-Ablation (BVH 35.7×, adaptive multi-start −55.6% iterations, 14-DOP −52.4% leaf pairs, batch parallelism 1.81× / 3.65× / 4.98×) and threshold-sensitivity results are detailed in `experiment_*.md`.
+Ablation (BVH ≈36×, adaptive multi-start −55.6% iterations, 14-DOP −52.4% leaf pairs, batch parallelism 1.81× / 3.65× / 4.98×) and threshold-sensitivity results are detailed in `experiment_*.md`. The logged runs behind every row above are in `docs/experiments/` (`cover_audit_9000.txt`, `sisl_batch_4950_enum.txt`, `perf_20261219.txt`, …).
 
 ## Quick start
 
@@ -120,4 +121,4 @@ MIT — see [LICENSE](LICENSE). Copyright (c) 2026 The Authors.
 
 ## Related work
 
-This repository is the open-source companion of a research manuscript on certified unified interrogation of NURBS/Bézier geometry (Computer-Aided Design, under review).
+This repository is the open-source companion of a research manuscript on certified unified interrogation of NURBS/Bézier geometry (manuscript under review; journal not stated here).

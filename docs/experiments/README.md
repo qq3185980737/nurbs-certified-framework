@@ -20,6 +20,10 @@ figure can be regenerated.
 | `mult5_contact.txt` | order-five contact fixtures behind §3.5.2 and §7.5 |
 | `sisl_batch_4950_enum.txt` | the enumeration-protocol SISL run behind §7.1 |
 | `perf_20261219.txt` | acceleration measurements (v1.1.10) and the MSVC verification (v1.1.11) |
+| `closest_20261219.txt` | §7.1.1 shortest distance / closest point: 240 pairs, 401×401 dense reference, the 13 saddle failures and their 5e-15 agreement after multi-start |
+| `degeneracy_sweep_20261219.txt` | §7.5.1 three-threshold perturbation sweep, 500 cases per class |
+| `massive_20261219.txt` | nine curve types × 1,000 cross-type pairs, 4,678 located and proved (§7.1) |
+| `point_witness.txt` | Route A near-tangent existence witnesses (not a manuscript table) |
 | `formula_chain_check.py`, `branch_checks.py` | independent recomputation of the Table 7 counts and of the branch statistics |
 
 ## Quick reproduction
@@ -27,10 +31,13 @@ figure can be regenerated.
 ```sh
 # core tables (no third-party dependency)
 cmake -S cpp -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build -j --target bench_cover_audit bench_mult5 bench_locus_squarefree bench_massive
+cmake --build build -j --target bench_cover_audit bench_mult5 bench_locus_squarefree bench_massive \
+                                bench_closest bench_degeneracy_sweep
 ./build/bench_cover_audit 1000 1e-4        # Table 1 counts; ~52 s on 8 threads, ~158 s with NURBS_THREADS=1
 ./build/bench_mult5                       # §7.5 order-five contacts
 ./build/bench_locus_squarefree            # Table 7 square-free reduction
+./build/bench_closest                     # §7.1.1 closest-point validation (defaults: 60 per type, 401x401)
+./build/bench_degeneracy_sweep            # §7.5.1 threshold sweep (default 500 per class)
 
 # real parts (needs WSL + OCCT 8.0.1 pythonocc)
 bash docs/experiments/real_parts/scripts/run_verify_extract.sh   # extraction provenance (bit-identical)

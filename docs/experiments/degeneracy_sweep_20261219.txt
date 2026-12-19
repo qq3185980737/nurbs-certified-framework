@@ -1,0 +1,32 @@
+==== run on tag v1.1.12 (commit a2533f8) + CMake registration, g++ 11.4 ====
+platform: WSL2 Ubuntu 22.04, -O2 -std=c++17, no fast-math
+command : cmake -S cpp -B <build> -DCMAKE_BUILD_TYPE=Release && cmake --build <build> --target <bench>
+note    : bench_closest and bench_degeneracy_sweep were not CMake targets at this tag;
+          only their add_executable registration was added, numerical code is untouched.
+
+argv    : (defaults)
+
+==== degeneracy threshold sweep (n = 500 per class) ====
+setting        eps_p/eps_c/eps_w         POINT COLLINEAR RATIONAL REGULAR
+all x0.1       1.0e-13/1.0e-10/1.0e-07       0      0    500      0   total 500
+default        1.0e-12/1.0e-09/1.0e-06       0      0      0      0   total 0
+all x10        1.0e-11/1.0e-08/1.0e-05       0      0      0      0   total 0
+
+--- single-threshold perturbation ---
+eps_p x0.1     1.0e-13/1.0e-09/1.0e-06       0      0      0      0   total 0
+eps_p x10      1.0e-11/1.0e-09/1.0e-06       0      0      0      0   total 0
+eps_c x0.1     1.0e-12/1.0e-10/1.0e-06       0      0      0      0   total 0
+eps_c x10      1.0e-12/1.0e-08/1.0e-06       0      0      0      0   total 0
+eps_w x0.1     1.0e-12/1.0e-09/1.0e-07       0      0    500      0   total 500
+eps_w x10      1.0e-12/1.0e-09/1.0e-05       0      0      0      0   total 0
+
+--- wide perturbation (1e-3 / 1e3) ---
+eps_p x1e-3    1.0e-15/1.0e-09/1.0e-06     500      0      0      0   total 500
+eps_p x1e3     1.0e-09/1.0e-09/1.0e-06       0      0      0      0   total 0
+eps_c x1e-3    1.0e-12/1.0e-12/1.0e-06       0     83      0      0   total 83
+eps_c x1e3     1.0e-12/1.0e-06/1.0e-06       0      0      0      0   total 0
+eps_w x1e-3    1.0e-12/1.0e-09/1.0e-09       0      0    500      0   total 500
+eps_w x1e3     1.0e-12/1.0e-09/1.0e-03       0      0      0      0   total 0
+
+columns = misclassified cases per class (truth given by construction);
+a threshold that is genuinely tuned shows a rise on the side that crosses the fixture scale.

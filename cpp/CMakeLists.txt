@@ -297,6 +297,8 @@ set(NURBS_EXTRA_BENCHES
   bench_cover_audit
   bench_locus_squarefree
   bench_mult5
+  bench_closest
+  bench_degeneracy_sweep
 )
 foreach(b ${NURBS_EXTRA_BENCHES})
   if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tests/${b}.cpp)
