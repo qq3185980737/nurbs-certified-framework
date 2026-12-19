@@ -1,11 +1,31 @@
 cff-version: 1.2.0
-message: "If you use this reproduction package, please cite the manuscript and the Zenodo artifact."
-title: "AEA reproduction package: Verifiable Certificates for Surface-Surface Intersection Output"
+message: >-
+  If you use this verification package, please cite the manuscript and the archived
+  release. Third-party dataset terms are summarised in LICENSE_NOTES.md.
+title: "AEA verification package: Certified Unified Interrogation of NURBS/Bézier Geometry"
+abstract: >-
+  The AEA-specific part of the framework: the independent exact-rational verifier
+  (verify/ssi_verifier.py), the data pipeline, the instrumented certificate
+  benchmarks and the result summaries. The canonical C++ sources stay in the parent
+  repository (cpp/include/nurbs/cert_ssi.hpp, cpp/tests/bench_cert_step.cpp,
+  cpp/tests/bench_cert_batch.cpp, cpp/tests/cert_verify.cpp).
 authors:
   - family-names: "Liu"
     given-names: "Yang"
+    affiliation: "Shenyang Jianzhu University"
+    email: liuyang123@stu.sjzu.edu.cn
   - family-names: "Wang"
     given-names: "Xun"
-version: "1.0.0"
-date-released: "2026-11-09"
-license: "See LICENSE_NOTES.md"
+    affiliation: "Shenyang Jianzhu University"
+    email: wangxun71@aliyun.com
+version: "1.1.12"
+date-released: "2026-12-19"
+license: MIT
+repository-code: "https://github.com/qq3185980737/nurbs-certified-framework"
+url: "https://github.com/qq3185980737/nurbs-certified-framework"
+keywords:
+  - certified computation
+  - interval arithmetic
+  - Krawczyk verification
+  - surface-surface intersection
+  - reproducibility
