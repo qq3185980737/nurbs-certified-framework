@@ -3,12 +3,15 @@
 //
 //   Each NURBS/Bézier pair is rewritten, in power basis, as the system
 //   f1(u,v) = x1(u) - x2(v) = 0,  f2(u,v) = y1(u) - y2(v) = 0
-//   over the unit square, and solved with Ibex's DefaultSolver (HC4 +
-//   interval Newton + bisection, certified output boxes).  The point of the
-//   comparison is not speed but what a general-purpose interval solver can
-//   and cannot decide: multiplicity, and the number of boxes left unknown.
+//   over the unit square, and solved by an ibex::Solver instance built here
+//   from CtcHC4 (0.01) composed with CtcNewton, a RoundRobin bisector and a
+//   CellStack — i.e. the contractor chain of DefaultSolver without its
+//   linear-relaxation step, which needs an LP solver (Ibex built with
+//   -DBUILD_LP=OFF crashes in DefaultSolver).  The point of the comparison is
+//   not speed but what a general-purpose interval solver can and cannot
+//   decide: multiplicity, and the number of boxes left unknown.
 //
-//   Build (after installing ibex):
+//   Build (after installing ibex 2.9.1, see docs/experiments/IBEX.md):
 //     g++ -O2 -std=c++17 ibex_compare.cpp -I/tmp/ibex_install/include \
 //         -L/tmp/ibex_install/lib -libex -lgaol -lultim -lpthread -o ibex_compare
 // ============================================================================

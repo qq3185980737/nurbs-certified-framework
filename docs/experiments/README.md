@@ -1,31 +1,58 @@
-# docs/experiments — 实验与路线评估产物索引（2026-11-04）
+# docs/experiments — index of the experimental artefacts (updated 2026-12-19)
 
-本目录是论文「Certified Unified Interrogation of NURBS/Bézier Geometry」（rev20）在 CAD 拒稿、改投 CAGD 过程中新增的实验与评估产物。所有数字均来自本机实际运行，脚本与结果 CSV 一并保留，可按下列命令复现。
+This directory holds the experimental and review artefacts behind the manuscript
+"Certified Unified Interrogation of NURBS/Bézier Geometry". Every number in the paper comes from a
+run on this code base; the scripts and the result files (CSV / TXT) are kept next to them so that each
+figure can be regenerated.
 
-## 目录
+## Layout
 
-| 目录 | 内容 |
+| Directory | Contents |
 |---|---|
-| `route_review/` | 四步路线评估（`route_assessment_2026-11-04.md`）、证书等级审计（`certificate_levels.md`）、第 ①/②④ 步执行回执 |
-| `literature_2026/` | 2020–2026 结构化文献检索（Crossref/OpenAlex，逐条 DOI 可核验），必补引用 12 条 |
-| `real_parts/` | SimJEB 381 件 STEP 支架 → 有理 Bézier patch，有界批量认证 + OCCT 交叉校验 + cover 检验；主文件 `results/summary.md` |
-| `baselines/` | SISL 4.7 / OCCT 8.0.1 / 矩阵表示法最小复现 的同 fixture 对比；主文件 `comparison.md` |
+| `route_review/` | four-step route assessment (`route_assessment_2026-11-04.md`), certificate-level audit (`certificate_levels.md`), execution receipts for steps ①/②④ |
+| `literature_2026/` | structured 2020–2026 literature search (Crossref/OpenAlex, every entry carries a DOI), the list of references added after the first review |
+| `real_parts/` | SimJEB 381 STEP brackets → rational Bézier patches: bounded batch certification, OCCT cross-check, cover audit; main file `results/summary.md` |
+| `baselines/` | SISL 4.7 / OCCT 8.0.1 / matrix-representation minimal reproductions on the same fixtures; main file `comparison.md` |
+| `occt-comparison/` (§7.9) | OCCT 8.0.1 scripts behind Table 12 |
+| `step_case/` | the 17-face / 71-edge bracket used for the end-to-end check (Fig. 7), with its Bézier extraction |
+| `ibex_compare.txt`, `IBEX.md` | Ibex 2.9.1 comparison behind Table 10, and how to rebuild it |
+| `cover_audit_9000.txt` | the 9,000-pair audit behind Table 1 and §7.1 |
+| `mult5_contact.txt` | order-five contact fixtures behind §3.5.2 and §7.5 |
+| `sisl_batch_4950_enum.txt` | the enumeration-protocol SISL run behind §7.1 |
+| `perf_20261219.txt` | acceleration measurements (v1.1.10) and the MSVC verification (v1.1.11) |
+| `formula_chain_check.py`, `branch_checks.py` | independent recomputation of the Table 7 counts and of the branch statistics |
 
-## 快速复现
+## Quick reproduction
 
 ```sh
-# 真实零件（需要 WSL + OCCT 8.0.1 pythonocc）
-bash docs/experiments/real_parts/scripts/run_verify_extract.sh   # 提取溯源（逐位一致性）
-python3 docs/experiments/real_parts/scripts/gen_summary.py       # 由 CSV 重新生成 summary.md
+# core tables (no third-party dependency)
+cmake -S cpp -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j --target bench_cover_audit bench_mult5 bench_locus_squarefree bench_massive
+./build/bench_cover_audit 1000 1e-4        # Table 1 counts; ~52 s on 8 threads, ~158 s with NURBS_THREADS=1
+./build/bench_mult5                       # §7.5 order-five contacts
+./build/bench_locus_squarefree            # Table 7 square-free reduction
 
-# 基线对比
-bash docs/experiments/baselines/scripts/build_run_sisl.sh        # SISL A–F 主表
-bash docs/experiments/baselines/scripts/run_sisl_failure.sh      # 失效构型
-python3 docs/experiments/baselines/scripts/make_compare_csv.py   # 汇总 ssi_baselines_compare.csv
+# real parts (needs WSL + OCCT 8.0.1 pythonocc)
+bash docs/experiments/real_parts/scripts/run_verify_extract.sh   # extraction provenance (bit-identical)
+python3 docs/experiments/real_parts/scripts/gen_summary.py       # regenerate summary.md from the CSVs
+
+# baselines
+bash docs/experiments/baselines/scripts/build_run_sisl.sh        # SISL A–F main table
+bash docs/experiments/baselines/scripts/run_sisl_failure.sh      # failure configurations
+python3 docs/experiments/baselines/scripts/make_compare_csv.py   # assemble ssi_baselines_compare.csv
+
+# Ibex comparison (Table 10)
+cat docs/experiments/IBEX.md                                     # build + run recipe
 ```
 
-## 重要说明
+## Notes
 
-- **未入库的大文件**：`real_parts/stp/`（931 MB）、`real_parts/data/`（852 MB）、`*.zip`、`baselines/sisl_build/` 均在 `.gitignore` 中；从 SimJEB 原始 STEP 用 `extract_simjeb.py` 可逐位重建 `data/`。
-- **代码版本**：论文 §7 数字对应 commit `1ff0e1f`。历史 `real_parts/logs/` 由修复 AABB bug 之前的 harness 产生，其 disjoint 计数偏乐观，不应引用；见 `real_parts/results/bbox_bug_counts.txt`。
-- **可复现性边界**：per-pair 计数可逐项复现；wall-clock 时间依赖并发负载，论文只报告同机同会话的测量值。
+- **Large files not in the repository**: `real_parts/stp/` (931 MB), `real_parts/data/` (852 MB), `*.zip`
+  and `baselines/sisl_build/` are in `.gitignore`; `data/` can be rebuilt bit-identically from the original
+  SimJEB STEP files with `extract_simjeb.py`.
+- **Code version**: the numbers in §7 correspond to tag `v1.1.12`; the numerical code is unchanged since
+  `v1.1.11` (commit `d558cce`), later tags touch documentation and metadata only.
+- **Historical artefacts**: `real_parts/logs/` was produced by the harness from before the AABB fix; its
+  disjoint counts are optimistic and must not be quoted — see `real_parts/results/bbox_bug_counts.txt`.
+- **Reproducibility boundary**: per-pair counts reproduce exactly; wall-clock times depend on machine load,
+  and the paper reports same-machine, same-session measurements only.
